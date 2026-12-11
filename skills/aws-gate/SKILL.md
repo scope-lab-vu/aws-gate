@@ -37,9 +37,6 @@ command lines where you can, without getting in the user's way:
 - To see what's saved without the secret: `cut -d. -f1 ~/.config/aws-gate/token`.
 - `aws-gate vend` prints live credentials. To debug vend, strip them:
   `aws-gate vend | jq 'del(.SecretAccessKey, .SessionToken)'`.
-- If the user pastes a whole token into the conversation, use it to finish setup
-  rather than refusing, and mention once that it now sits in the chat history; the
-  issuer can reissue it if that matters.
 
 ## Step 1: check the client
 
@@ -72,7 +69,6 @@ by where the token is:
   clipboard` on Linux, `powershell.exe Get-Clipboard` in Git Bash).
 - **In a file:** `aws-gate setup --url <url> < path/to/token.txt`, then offer to delete
   the file.
-- **Pasted into the chat:** `printf '%s\n' '<token>' | aws-gate setup --url <url>`.
 
 ## Step 2: run commands
 

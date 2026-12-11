@@ -81,7 +81,7 @@ To install by hand, copy `skills/aws-gate` into `~/.claude/skills/` (or another 
 skills folder).
 
 The skill can install the client, set it up and debug token or gate errors with you. It
-keeps the token's secret out of the chat where it can: setup reads it from your clipboard
+keeps the token's secret out of the chat: setup reads it from your clipboard
 or a file, and debugging shows only the token id. Without asking it runs only checks
 (`aws-gate --version`, the saved URL and token id); AWS commands go through your agent's
 approval prompt, and it confirms changes you didn't ask for by name.

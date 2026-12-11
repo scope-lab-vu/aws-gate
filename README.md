@@ -123,7 +123,13 @@ Each function has its own IAM role, which keeps powers apart:
 
 ## Using a token
 
-See **[docs/client.md](docs/client.md)** for installing the client, setting up the token,
+Install the client:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/scope-lab-vu/aws-gate/main/install.sh | sh
+```
+
+See **[docs/client.md](docs/client.md)** for other install options, setting up the token,
 proxy examples, vend mode and what errors mean. In short:
 
 ```bash

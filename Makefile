@@ -31,6 +31,7 @@ lint:
 	uv run ruff check .
 	cd cmd/aws-gate && go vet ./... && test -z "$$(gofmt -l .)"
 	terraform fmt -check -recursive terraform
+	shellcheck -s sh install.sh
 
 # Two pytest sessions: importing awscli redirects `import botocore` for the whole process.
 test:

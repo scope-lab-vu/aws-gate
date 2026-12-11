@@ -16,7 +16,7 @@ gitignored `terraform/main/terraform.tfvars`.
 
 - `src/aws_gate/`: token format and the `aws-gate-admin` CLI
 - `src/aws_gate_lambda/`: gate Lambda (`/cli`, `/vend`) and runner Lambda (locked-down AWS CLI v1)
-- `cmd/aws-gate/`: Go client
+- `cmd/aws-gate/`: Go client; `install.sh` installs its release build
 - `terraform/`: state bucket (`bootstrap`) and the stack (`main`)
 - `tests/`: `gate`, `admin`, `runner`, `e2e`
 

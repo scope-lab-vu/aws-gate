@@ -7,25 +7,43 @@ You need two things from whoever issued your token: the token (`gk_….…`) and
 
 ## Install
 
-Download the binary for your platform from the
-[latest release](https://github.com/scope-lab-vu/aws-gate/releases/latest) and put it on your
-`PATH`. On macOS and Linux:
+On macOS, Linux or Windows (Git Bash):
 
 ```bash
-os=$(uname -s | tr '[:upper:]' '[:lower:]')                     # darwin or linux
-arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')     # amd64 or arm64
-mkdir -p ~/.local/bin
-curl -fsSL "https://github.com/scope-lab-vu/aws-gate/releases/latest/download/aws-gate_${os}_${arch}.tar.gz" \
-  | tar -xz -C ~/.local/bin aws-gate
-aws-gate --version
+curl -fsSL https://raw.githubusercontent.com/scope-lab-vu/aws-gate/main/install.sh | sh
 ```
 
-If `aws-gate` isn't found, add `~/.local/bin` to your `PATH` (for example, add
-`export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc` or `~/.bashrc`).
+It downloads the latest release for your platform, checks it against the release's
+checksums, installs `aws-gate` to `~/.local/bin`, and adds that folder to your `PATH` if it
+isn't already there. Open a new terminal afterwards, then check it with `aws-gate --version`.
 
-Downloading with `curl` avoids the macOS warning about unsigned apps. On Windows, download
-`aws-gate_windows_amd64.zip` from the release page and unzip `aws-gate.exe` somewhere on your
-`PATH`.
+<details>
+<summary>Other install options</summary>
+
+**Pin a version:**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/scope-lab-vu/aws-gate/main/install.sh | AWS_GATE_VERSION=v1.0.0 sh
+```
+
+**Choose the folder, or leave your shell config alone:**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/scope-lab-vu/aws-gate/main/install.sh | sh -s -- --prefix="$HOME/bin" --no-modify-path
+```
+
+**Manual download:** get the archive for your platform from the
+[latest release](https://github.com/scope-lab-vu/aws-gate/releases/latest) (a `.zip` with
+`aws-gate.exe` on Windows) and put the binary somewhere on your `PATH`. Download it with
+`curl` rather than a browser to avoid the macOS warning about unsigned apps.
+
+**With Go 1.26+:**
+
+```bash
+go install github.com/scope-lab-vu/aws-gate/cmd/aws-gate@latest
+```
+
+</details>
 
 ## Set up your token
 

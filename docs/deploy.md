@@ -19,7 +19,8 @@ concurrency left after reserving `2 × reserved_concurrency`.
 
 ```bash
 # 1. One-time per account: Terraform state bucket <prefix>-tfstate-<account id> (S3 native
-#    locking). The bootstrap stack's own state stays local; the bucket only needs creating once.
+#    locking). The bootstrap stack's own state stays local, in a workspace named after the
+#    account; the bucket only needs creating once.
 make tf-bootstrap
 
 # 2. Configure
@@ -28,7 +29,6 @@ cp terraform/main/terraform.tfvars.example terraform/main/terraform.tfvars
 #    reserved_concurrency as needed
 
 # 3. First deploy: create the image repository, then build and push
-make tf-init
 make tf-bootstrap-ecr
 make image                # content-tagged; skips the build if the tag is already in ECR
 
@@ -43,6 +43,9 @@ make e2e E2E_INSTANCE_ID=<instance> [E2E_OTHER_INSTANCE_ID=<another instance>]
 ```
 
 All targets take `PREFIX=` and `REGION=` (defaults `aws-gate`, `us-east-1`).
+Every target acts on the account of your current AWS credentials, so to deploy to several
+accounts, switch credentials (for example `AWS_PROFILE`) and run the same steps. `terraform.tfvars`
+applies to every account.
 
 > [!TIP]
 > To ship new code, commit it, then run `make image && make tf-apply`. Commits that change only

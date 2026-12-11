@@ -4,7 +4,7 @@
 #
 # Base images are pinned by digest, so the content tag (make image-tag hashes this file)
 # changes when they do. To take base-image security patches, bump the digests:
-#   docker buildx imagetools inspect public.ecr.aws/lambda/python:3.12
+#   docker buildx imagetools inspect public.ecr.aws/lambda/python:3.15
 FROM public.ecr.aws/lambda/python:3.15@sha256:4cdee01db33189fe367533413b524b1c9a896940e0d05e4857e1ab1e710dc4c1
 
 COPY --from=ghcr.io/astral-sh/uv:0.6.13@sha256:0b6dc79013b689f3bc0cbf12807cb1c901beaafe80f2ee10a1d76aa3842afb92 /uv /bin/uv

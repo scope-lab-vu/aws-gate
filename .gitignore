@@ -16,7 +16,7 @@ tfplan
 *.tfplan
 
 # Build artifacts
-/client/aws-gate
+/cmd/aws-gate/aws-gate
 dist/
 build/
 
@@ -45,6 +45,6 @@ venv/
 tokens/
 policies/
 
-# Local planning and review notes (deployment- and person-specific; this repo is public)
+# Local notes
 *_PLAN.md
 *_REVIEW.md

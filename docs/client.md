@@ -1,42 +1,68 @@
 # Using an aws-gate token
 
 You need two things from whoever issued your token: the token (`gk_….…`) and the gate URL.
-Treat the token like a password.
+
+> [!WARNING]
+> Treat the token like a password. Don't paste it into chats, scripts or shell history.
 
 ## Install
 
-Download the binary for your platform from the
-[latest release](https://github.com/scope-lab-vu/aws-gate/releases/latest) and put it on your
-`PATH`. On macOS and Linux:
+On macOS, Linux or Windows (Git Bash):
 
 ```bash
-os=$(uname -s | tr '[:upper:]' '[:lower:]')                     # darwin or linux
-arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')     # amd64 or arm64
-mkdir -p ~/.local/bin
-curl -fsSL "https://github.com/scope-lab-vu/aws-gate/releases/latest/download/aws-gate_${os}_${arch}.tar.gz" \
-  | tar -xz -C ~/.local/bin aws-gate
-aws-gate --version
+curl -fsSL https://raw.githubusercontent.com/scope-lab-vu/aws-gate/main/install.sh | sh
 ```
 
-If `aws-gate` isn't found, add `~/.local/bin` to your `PATH` (for example, add
-`export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc` or `~/.bashrc`).
+It downloads the latest release for your platform, checks it against the release's
+checksums, installs `aws-gate` to `~/.local/bin`, and adds that folder to your `PATH` if it
+isn't already there. Open a new terminal afterwards, then check it with `aws-gate --version`.
 
-Downloading with `curl` avoids the macOS warning about unsigned apps. On Windows, download
-`aws-gate_windows_amd64.zip` from the release page and unzip `aws-gate.exe` somewhere on your
-`PATH`.
+<details>
+<summary>Other install options</summary>
+
+**Pin a version:**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/scope-lab-vu/aws-gate/main/install.sh | AWS_GATE_VERSION=v1.0.0 sh
+```
+
+**Choose the folder, or leave your shell config alone:**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/scope-lab-vu/aws-gate/main/install.sh | sh -s -- --prefix="$HOME/bin" --no-modify-path
+```
+
+**Manual download:** get the archive for your platform from the
+[latest release](https://github.com/scope-lab-vu/aws-gate/releases/latest) (a `.zip` with
+`aws-gate.exe` on Windows) and put the binary somewhere on your `PATH`. Download it with
+`curl` rather than a browser to avoid the macOS warning about unsigned apps.
+
+**With Go 1.26+:**
+
+```bash
+go install github.com/scope-lab-vu/aws-gate/cmd/aws-gate@latest
+```
+
+</details>
 
 ## Set up your token
 
 ```bash
-mkdir -p ~/.config/aws-gate
-( umask 077
-  printf '%s' 'gk_xxxxxxxxxxxxxxxxxxxx.<secret>' > ~/.config/aws-gate/token
-  printf '%s' 'https://<id>.lambda-url.us-east-1.on.aws/' > ~/.config/aws-gate/url )
+aws-gate setup
 ```
 
-On Windows the files are `%USERPROFILE%\.config\aws-gate\token` and `url`. The environment
-variables `AWS_GATE_TOKEN` and `AWS_GATE_URL` override the files. There's no
-`--token` flag, so the token never ends up in shell history or `ps`.
+It asks for the gate URL and the token (the token isn't shown as you type or paste it),
+checks both with the gate, and saves them, readable only by you, in `~/.config/aws-gate/`
+(`%USERPROFILE%\.config\aws-gate\` on Windows). Nothing is saved if the gate refuses them.
+
+To set up without prompts, for example from a script, pass the URL and pipe the token in:
+
+```bash
+aws-gate setup --url https://<id>.lambda-url.us-east-1.on.aws/ < token.txt
+```
+
+The environment variables `AWS_GATE_URL` and `AWS_GATE_TOKEN` override the saved files.
+There's no `--token` flag, so the token never ends up in shell history or `ps`.
 
 ## Proxy: AWS CLI commands through the gate
 
@@ -57,34 +83,47 @@ aws-gate ec2 describe-instances --instance-ids i-0abc123def4567890 \
 aws-gate ec2 stop-instances --instance-ids i-0abc123def4567890
 ```
 
+> [!NOTE]
+> Commands run in the gate's region unless you pass `--region`. Your local AWS profiles and
+> `AWS_REGION` aren't used.
+
 `--query`, `--output`, `--region`, pagination (`--max-items`, `--page-size`) and shorthand
-syntax work as usual. `file://` arguments are read on your machine and sent as text. Commands
-run in the gate's region unless you pass `--region`; your local AWS profiles and
-`AWS_REGION` aren't used.
+syntax work as usual. `file://` arguments are read on your machine and sent as text.
 
 What the proxy doesn't do:
 
-- **Hand-written AWS CLI commands** such as `s3 cp`, `s3 sync`, `s3 ls` and `ec2 wait`. Use
+- **High-level commands** that aren't direct API calls, such as `s3 cp`, `s3 sync`, `s3 ls` and `ec2 wait`. Use
   the API commands instead (`s3api list-objects-v2`, polling `describe-instances`), or vend.
 - **Streaming operations** (S3 object upload and download, Lambda `invoke`, …), `fileb://`,
   and shorthand `@=file://`.
 - **`--debug`, `--endpoint-url`, `--profile`** and the other connection options.
-- **Argument shortcuts** other than EC2's (`run-instances --count`, security-group
-  `--protocol/--port/--cidr`): other commands take the API's own argument names.
+- **Shortcut options** the AWS CLI adds on top of the API, other than EC2's
+  (`run-instances --count`, security-group `--protocol/--port/--cidr`): other commands take
+  the API's own argument names.
 - **`help`**: it prints a link to the
   [AWS CLI v1 reference](https://docs.aws.amazon.com/cli/v1/reference/) instead.
 - **Big or slow results**: output is limited to roughly 3–5 MB and 25 seconds. Narrow the
   query with filters or `--max-items`.
 
-The proxy runs the AWS CLI v1, which gets no new services after 2027-07-15; v1 takes raw
-values for blob arguments where v2 takes base64. When a command isn't available through the
+The proxy runs the AWS CLI v1, which gets no new services after 2027-07-15. Binary arguments
+are passed as plain text, not base64. When a command isn't available through the
 proxy, `aws-gate` says so and points you to vend.
 
 ## Vend
 
-This works only if your token was issued with `vend` mode. Install the
+> [!NOTE]
+> Vend works only if your token was issued with `vend` mode.
+
+Install the
 [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html)
-and add a profile to `~/.aws/config`:
+and add a profile that gets its credentials from `aws-gate vend`:
+
+```bash
+aws configure set credential_process "aws-gate vend" --profile gate
+aws configure set region us-east-1 --profile gate
+```
+
+That adds this to `~/.aws/config`:
 
 ```ini
 [profile gate]
@@ -102,8 +141,8 @@ AWS_PROFILE=gate python my_script.py   # boto3 picks up the profile
 
 The credentials last 30–60 minutes and refresh automatically, so long-running tools keep
 working. They stop working within seconds if your token is revoked (a few minutes for a
-connection a long-running tool already has open), and refreshing fails in
-the last ~25 minutes before the token expires. The AWS CLI runs `aws-gate vend` for every
+connection a long-running tool already has open), and vend refuses once less than 30 minutes
+remain on the token, so credentials stop refreshing then. The AWS CLI runs `aws-gate vend` for every
 command, so each command is a new session in the account's audit log.
 
 ## What errors mean
@@ -114,7 +153,7 @@ command, so each command is a new session in the account's audit log.
 | `aws-gate: this command isn't available through the proxy …` | See [what the proxy doesn't do](#proxy-aws-cli-commands-through-the-gate), or check the spelling. Use vend if your token allows it. |
 | `GateUnauthorized` | Token missing, wrong, expired or revoked. |
 | `GateBadRequest` | The command's input is too large (a big `file://` file: use vend), the request was malformed, or AWS rejected your token's policy. Otherwise tell the issuer, with the message. |
-| `GateNotFound` | Wrong gate URL: check `~/.config/aws-gate/url` (the base URL, no extra path). |
+| `GateNotFound` | Wrong gate URL: run `aws-gate setup` again with the base URL (no extra path). |
 | `GateForbiddenMode` | Your token doesn't allow this mode, e.g. `vend` on a proxy-only token. |
 | `GateTokenExpiring` | Under 30 minutes left on the token; vend refuses. Ask for a new token. |
 | `GateResponseTooLarge` | Output too big for the proxy. Narrow the query. |

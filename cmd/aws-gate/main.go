@@ -34,13 +34,14 @@ const usage = `aws-gate runs AWS CLI commands through an aws-gate deployment.
 Usage:
   aws-gate <service> <operation> [options]   run an AWS CLI v1 command through the gate
   aws-gate vend                              print temporary credentials (credential_process)
+  aws-gate setup                             save the gate URL and token (aws-gate setup --help)
   aws-gate --version                         print the client and gate AWS CLI versions
   aws-gate help                              show this help
 
 Commands and options follow the AWS CLI v1 reference:
   ` + referenceURL + `
 
-Configuration:
+Configuration (aws-gate setup writes the files):
   token  AWS_GATE_TOKEN, or the file ~/.config/aws-gate/token
   URL    AWS_GATE_URL, or the file ~/.config/aws-gate/url
 
@@ -57,6 +58,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	switch args[0] {
+	case "setup":
+		return setup(args[1:], stdout, stderr)
 	case "vend":
 		if len(args) > 1 {
 			return fail(stderr, errors.New("vend takes no arguments"))
@@ -218,7 +221,7 @@ func setting(env, name string, warn io.Writer) (string, error) {
 	if v := strings.TrimSpace(os.Getenv(env)); v != "" {
 		return v, nil
 	}
-	missing := fmt.Errorf("no %s configured: set %s or write it to ~/.config/aws-gate/%s", name, env, name)
+	missing := fmt.Errorf("no %s configured: run aws-gate setup, or set %s", name, env)
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", missing

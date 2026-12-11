@@ -10,9 +10,9 @@ ACCOUNT_ID = $(eval ACCOUNT_ID := $(or $(shell aws sts get-caller-identity --que
 REPO = $(ACCOUNT_ID).dkr.ecr.$(REGION).amazonaws.com/$(PREFIX)
 # Content tag: changes only when an image input changes at HEAD. A missing input is an
 # error, never a hash of git's error text (tags are immutable).
-IMAGE_INPUTS = $(shell for p in src lambda pyproject.toml uv.lock Dockerfile; do \
+IMAGE_INPUTS = $(shell for p in src pyproject.toml uv.lock Dockerfile; do \
 	git rev-parse --verify -q "HEAD:$$p" || echo MISSING; done)
-IMAGE_TAG = $(if $(filter MISSING,$(IMAGE_INPUTS)),$(error commit src/, lambda/, pyproject.toml, \
+IMAGE_TAG = $(if $(filter MISSING,$(IMAGE_INPUTS)),$(error commit src/, pyproject.toml, \
 	uv.lock and Dockerfile first),$(shell echo $(IMAGE_INPUTS) | shasum -a 256 | cut -c1-16))
 IMAGE_DIGEST = $(or $(filter sha256:%,$(shell aws ecr describe-images --region $(REGION) \
 	--repository-name $(PREFIX) --image-ids imageTag=$(IMAGE_TAG) \
@@ -23,20 +23,21 @@ TF_VARS = -var prefix=$(PREFIX) -var region=$(REGION)
 fmt:
 	uv run ruff format .
 	uv run ruff check --fix .
-	gofmt -w client
+	gofmt -w cmd
 	terraform fmt -recursive terraform
 
 lint:
 	uv run ruff format --check .
 	uv run ruff check .
-	cd client && go vet ./... && test -z "$$(gofmt -l .)"
+	cd cmd/aws-gate && go vet ./... && test -z "$$(gofmt -l .)"
 	terraform fmt -check -recursive terraform
+	shellcheck -s sh install.sh
 
 # Two pytest sessions: importing awscli redirects `import botocore` for the whole process.
 test:
 	uv run pytest
 	uv run pytest tests/runner
-	cd client && go test ./...
+	cd cmd/aws-gate && go test ./...
 
 # Needs E2E_INSTANCE_ID, optionally E2E_OTHER_INSTANCE_ID (real instances; calls use --dry-run).
 e2e: client
@@ -45,7 +46,7 @@ e2e: client
 	uv run pytest tests/e2e -v
 
 client:
-	cd client && go build -ldflags "-X main.version=dev" -o ../build/aws-gate .
+	cd cmd/aws-gate && go build -ldflags "-X main.version=dev" -o ../../build/aws-gate .
 
 image-tag:
 	@echo $(IMAGE_TAG)

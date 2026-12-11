@@ -1,0 +1,49 @@
+[build-system]
+requires = ["hatchling==1.33.0"]  # pinned: the image build fetches it
+build-backend = "hatchling.build"
+
+[project]
+name = "aws-gate"
+version = "0.1.0"
+description = "Token-locked AWS access with IAM-enforced session policies"
+requires-python = ">=3.12"
+license = "MIT"
+dependencies = [
+    "boto3>=1.40",
+]
+
+[project.optional-dependencies]
+lambda = [
+    "awscli==1.46.3",
+]
+dev = [
+    "aws-gate[lambda]",
+    "moto[server,dynamodb,iam,ec2,sts,sns]>=5.1",
+    "pytest>=8.0",
+    "ruff>=0.14",
+]
+
+[project.scripts]
+aws-gate-admin = "aws_gate.admin:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/aws_gate", "lambda/aws_gate_lambda"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/gate", "tests/admin"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]
+
+[tool.ruff.lint.per-file-ignores]
+# The runner sets its lockdown environment before importing awscli.
+"lambda/aws_gate_lambda/runner.py" = ["E402"]
+# Test conftests set fake credentials and gate env vars before importing boto3 or the gate.
+"tests/*/conftest.py" = ["E402"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["aws_gate", "aws_gate_lambda"]

@@ -1,0 +1,38 @@
+version: 2
+
+project_name: aws-gate
+
+builds:
+  - id: aws-gate
+    dir: client
+    binary: aws-gate
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+    goos: [darwin, linux, windows]
+    goarch: [amd64, arm64]
+    ignore:
+      - goos: windows
+        goarch: arm64
+
+archives:
+  - id: aws-gate
+    formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - LICENSE
+
+release:
+  prerelease: auto # v1.2.0-rc1 never becomes "latest"
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  use: github

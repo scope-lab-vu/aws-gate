@@ -1,0 +1,127 @@
+# Using an aws-gate token
+
+You need two things from whoever issued your token: the token (`gk_….…`) and the gate URL.
+Treat the token like a password.
+
+## Install
+
+Download the binary for your platform from the
+[latest release](https://github.com/scope-lab-vu/aws-gate/releases/latest) and put it on your
+`PATH`. On macOS and Linux:
+
+```bash
+os=$(uname -s | tr '[:upper:]' '[:lower:]')                     # darwin or linux
+arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')     # amd64 or arm64
+mkdir -p ~/.local/bin
+curl -fsSL "https://github.com/scope-lab-vu/aws-gate/releases/latest/download/aws-gate_${os}_${arch}.tar.gz" \
+  | tar -xz -C ~/.local/bin aws-gate
+aws-gate --version
+```
+
+If `aws-gate` isn't found, add `~/.local/bin` to your `PATH` (for example, add
+`export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc` or `~/.bashrc`).
+
+Downloading with `curl` avoids the macOS warning about unsigned apps. On Windows, download
+`aws-gate_windows_amd64.zip` from the release page and unzip `aws-gate.exe` somewhere on your
+`PATH`.
+
+## Set up your token
+
+```bash
+mkdir -p ~/.config/aws-gate
+( umask 077
+  printf '%s' 'gk_xxxxxxxxxxxxxxxxxxxx.<secret>' > ~/.config/aws-gate/token
+  printf '%s' 'https://<id>.lambda-url.us-east-1.on.aws/' > ~/.config/aws-gate/url )
+```
+
+On Windows the files are `%USERPROFILE%\.config\aws-gate\token` and `url`. The environment
+variables `AWS_GATE_TOKEN` and `AWS_GATE_URL` override the files. There's no
+`--token` flag, so the token never ends up in shell history or `ps`.
+
+## Proxy: AWS CLI commands through the gate
+
+Type a normal AWS CLI command with `aws-gate` in place of `aws`. The command runs inside AWS,
+and you see its usual output.
+
+```bash
+# See your instance
+aws-gate ec2 describe-instances --instance-ids i-0abc123def4567890 \
+  --query 'Reservations[].Instances[].State.Name' --output text
+
+# Start it, then check on it
+aws-gate ec2 start-instances --instance-ids i-0abc123def4567890
+aws-gate ec2 describe-instances --instance-ids i-0abc123def4567890 \
+  --query 'Reservations[].Instances[].State.Name' --output text
+
+# Stop it when you're done
+aws-gate ec2 stop-instances --instance-ids i-0abc123def4567890
+```
+
+`--query`, `--output`, `--region`, pagination (`--max-items`, `--page-size`) and shorthand
+syntax work as usual. `file://` arguments are read on your machine and sent as text. Commands
+run in the gate's region unless you pass `--region`; your local AWS profiles and
+`AWS_REGION` aren't used.
+
+What the proxy doesn't do:
+
+- **Hand-written AWS CLI commands** such as `s3 cp`, `s3 sync`, `s3 ls` and `ec2 wait`. Use
+  the API commands instead (`s3api list-objects-v2`, polling `describe-instances`), or vend.
+- **Streaming operations** (S3 object upload and download, Lambda `invoke`, …), `fileb://`,
+  and shorthand `@=file://`.
+- **`--debug`, `--endpoint-url`, `--profile`** and the other connection options.
+- **Argument shortcuts** other than EC2's (`run-instances --count`, security-group
+  `--protocol/--port/--cidr`): other commands take the API's own argument names.
+- **`help`**: it prints a link to the
+  [AWS CLI v1 reference](https://docs.aws.amazon.com/cli/v1/reference/) instead.
+- **Big or slow results**: output is limited to roughly 3–5 MB and 25 seconds. Narrow the
+  query with filters or `--max-items`.
+
+The proxy runs the AWS CLI v1, which gets no new services after 2027-07-15; v1 takes raw
+values for blob arguments where v2 takes base64. When a command isn't available through the
+proxy, `aws-gate` says so and points you to vend.
+
+## Vend
+
+This works only if your token was issued with `vend` mode. Install the
+[AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html)
+and add a profile to `~/.aws/config`:
+
+```ini
+[profile gate]
+credential_process = aws-gate vend
+region = us-east-1
+```
+
+Then use any AWS tool normally:
+
+```bash
+aws --profile gate s3 cp report.csv s3://my-bucket/
+AWS_PROFILE=gate terraform plan
+AWS_PROFILE=gate python my_script.py   # boto3 picks up the profile
+```
+
+The credentials last 30–60 minutes and refresh automatically, so long-running tools keep
+working. They stop working within seconds if your token is revoked (a few minutes for a
+connection a long-running tool already has open), and refreshing fails in
+the last ~25 minutes before the token expires. The AWS CLI runs `aws-gate vend` for every
+command, so each command is a new session in the account's audit log.
+
+## What errors mean
+
+| Error | Meaning |
+|---|---|
+| `AccessDenied` / `UnauthorizedOperation` | AWS refused the action: your token's policy doesn't allow it. Ask the issuer. |
+| `aws-gate: this command isn't available through the proxy …` | See [what the proxy doesn't do](#proxy-aws-cli-commands-through-the-gate), or check the spelling. Use vend if your token allows it. |
+| `GateUnauthorized` | Token missing, wrong, expired or revoked. |
+| `GateBadRequest` | The command's input is too large (a big `file://` file: use vend), the request was malformed, or AWS rejected your token's policy. Otherwise tell the issuer, with the message. |
+| `GateNotFound` | Wrong gate URL: check `~/.config/aws-gate/url` (the base URL, no extra path). |
+| `GateForbiddenMode` | Your token doesn't allow this mode, e.g. `vend` on a proxy-only token. |
+| `GateTokenExpiring` | Under 30 minutes left on the token; vend refuses. Ask for a new token. |
+| `GateResponseTooLarge` | Output too big for the proxy. Narrow the query. |
+| `GateTimeout` | The command took longer than 25 seconds. |
+| `the gate is busy; retry shortly` | Too many requests at once. |
+| `GateInternal` / `GateRunnerFailed` | Something went wrong in the gate. Tell the issuer. |
+| `cannot reach the gate` | Network problem or wrong URL. |
+| `gate returned HTTP 403` | The gate URL refused the request before the gate ran (account settings). Tell the issuer. |
+| `… may still have run; check before retrying` | No answer within 60 seconds. Check the resource's state before repeating a change. |
+| `fileb:// isn't supported …` | Binary file arguments need vend mode. |

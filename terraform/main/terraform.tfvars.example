@@ -1,0 +1,19 @@
+# Copy to terraform.tfvars (gitignored). prefix and region come from
+# `make PREFIX=... REGION=...` (they override this file), and image_uri is
+# resolved from ECR by `make tf-plan` / `make tf-apply`.
+
+# Applied to both the gate and the runner.
+reserved_concurrency = 5
+log_retention_days   = 90
+
+# The upper bound of every token's permissions; omit to use the module default
+# (see ceiling_policy_statements in modules/gate/variables.tf). Never grant
+# actions that run code as another principal or return credentials (e.g.
+# ssm:SendCommand, ecr:GetAuthorizationToken) unless token holders may keep
+# that access indefinitely: it survives revocation.
+# ceiling_policy_statements = [ ... ]
+#
+# Or a broad ceiling from a managed policy (the guardrails still apply; see the
+# README's "Changing the ceiling" for what that blocks and what it can't undo):
+# ceiling_policy_statements = []
+# ceiling_policy_arns       = ["arn:aws:iam::aws:policy/PowerUserAccess"]

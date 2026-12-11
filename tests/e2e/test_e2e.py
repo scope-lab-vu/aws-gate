@@ -1,0 +1,288 @@
+"""End-to-end checks against a deployed gate. Skipped unless E2E=1.
+
+Environment:
+  AWS_GATE_URL            the gate's Function URL (no trailing slash)
+  AWS_GATE_REGION         region of the stack (default us-east-1)
+  AWS_GATE_PREFIX         resource prefix (default aws-gate)
+  E2E_INSTANCE_ID         an instance the scoped test token may act on
+  E2E_OTHER_INSTANCE_ID   optional: a real second instance it may not
+  AWS_GATE_CLIENT         the built Go client (default build/aws-gate)
+
+Operator credentials must be configured. Changes are limited to the gate's own table and
+revocation policy; teardown revokes every test token and rebuilds. Mutating EC2 calls use
+--dry-run: DryRunOperation means allowed, UnauthorizedOperation means denied.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.skipif(os.getenv("E2E") != "1", reason="E2E=1 not set")
+
+URL = os.getenv("AWS_GATE_URL", "").rstrip("/")
+REGION = os.getenv("AWS_GATE_REGION", "us-east-1")
+PREFIX = os.getenv("AWS_GATE_PREFIX", "aws-gate")
+INSTANCE = os.getenv("E2E_INSTANCE_ID", "")
+OTHER_INSTANCE = os.getenv("E2E_OTHER_INSTANCE_ID", "")
+CLIENT = os.getenv("AWS_GATE_CLIENT", str(Path(__file__).parents[2] / "build" / "aws-gate"))
+
+
+@pytest.fixture(scope="module")
+def aws():
+    import boto3
+
+    session = boto3.Session(region_name=REGION)
+    account = session.client("sts").get_caller_identity()["Account"]
+    return session, account
+
+
+def instance_arn(account, instance_id):
+    return f"arn:aws:ec2:{REGION}:{account}:instance/{instance_id}"
+
+
+def policy(*statements):
+    return {"Version": "2012-10-17", "Statement": list(statements)}
+
+
+def admin(*args):
+    return subprocess.run(
+        [sys.executable, "-m", "aws_gate.admin", "--prefix", PREFIX, "--region", REGION, *args],
+        capture_output=True,
+        text=True,
+    )
+
+
+@pytest.fixture(scope="module")
+def issue(tmp_path_factory):
+    """``issue(policy_doc, modes)`` creates an e2e token; teardown revokes them all."""
+    issued = []
+
+    def _issue(document, modes="proxy"):
+        path = tmp_path_factory.mktemp("policy") / "policy.json"
+        path.write_text(json.dumps(document))
+        r = admin(
+            "create-token",
+            "--owner",
+            "e2e",
+            "--policy",
+            str(path),
+            "--expires",
+            "2h",
+            "--modes",
+            modes,
+        )
+        assert r.returncode == 0, r.stderr
+        token = r.stdout.strip()
+        issued.append(token.split(".")[0])
+        return token
+
+    yield _issue
+    for token_id in issued:
+        admin("revoke", token_id)
+
+
+def gate(path, token, body=None):
+    request = urllib.request.Request(
+        URL + path,
+        data=json.dumps(body or {}).encode(),
+        headers={"authorization": f"Bearer {token}", "content-type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            return response.status, json.loads(response.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read())
+
+
+def cli(token, *args):
+    return gate("/cli", token, {"args": list(args)})
+
+
+def go_client(token, *args):
+    env = os.environ | {"AWS_GATE_TOKEN": token, "AWS_GATE_URL": URL}
+    return subprocess.run([CLIENT, *args], capture_output=True, text=True, env=env)
+
+
+def test_scoped_token_via_go_client(aws, issue):
+    _, account = aws
+    token = issue(
+        policy(
+            {
+                "Effect": "Allow",
+                "Action": "ec2:StartInstances",
+                "Resource": instance_arn(account, INSTANCE),
+            }
+        )
+    )
+    allowed = go_client(token, "ec2", "start-instances", "--instance-ids", INSTANCE, "--dry-run")
+    assert "DryRunOperation" in allowed.stderr, allowed.stderr
+    # Same instance, action the token doesn't grant.
+    denied = go_client(token, "ec2", "stop-instances", "--instance-ids", INSTANCE, "--dry-run")
+    assert "UnauthorizedOperation" in denied.stderr, denied.stderr
+    if OTHER_INSTANCE:  # granted action, instance the token doesn't name
+        denied = go_client(
+            token, "ec2", "start-instances", "--instance-ids", OTHER_INSTANCE, "--dry-run"
+        )
+        assert "UnauthorizedOperation" in denied.stderr, denied.stderr
+
+
+def test_allow_all_token_stays_inside_ceiling_and_guardrails(issue):
+    """Works with any ceiling, including PowerUserAccess: IAM is always out of reach."""
+    token = issue(policy({"Effect": "Allow", "Action": "*", "Resource": "*"}))
+    for args in (
+        ["iam", "list-roles"],
+        [
+            "sts",
+            "assume-role",
+            "--role-arn",
+            "arn:aws:iam::123456789012:role/x",
+            "--role-session-name",
+            "e2e-check",
+        ],
+    ):
+        status, body = cli(token, *args)
+        assert status == 200 and body["exit_code"] != 0, (args, body)
+        assert "AccessDenied" in body["stderr"], (args, body["stderr"])
+
+
+def test_guardrails_deny_own_resources(issue):
+    """An allow-everything token hits an explicit deny (the guardrails), not just the ceiling's
+    implicit one, on the gate's own resources. Uses the gate itself, so the operator needs no
+    iam:SimulatePrincipalPolicy."""
+    token = issue(policy({"Effect": "Allow", "Action": "*", "Resource": "*"}))
+    for args in (
+        ["dynamodb", "describe-table", "--table-name", f"{PREFIX}-tokens"],
+        ["lambda", "get-function", "--function-name", f"{PREFIX}-gate"],
+        ["lambda", "get-function", "--function-name", f"{PREFIX}-runner"],
+        ["ecr", "describe-repositories", "--repository-names", PREFIX],
+    ):
+        status, body = cli(token, "--region", REGION, *args)
+        assert status == 200 and body["exit_code"] != 0, (args, body)
+        assert "explicit deny" in body["stderr"], (args, body["stderr"])
+
+
+def test_malformed_policy_item_is_bad_request(aws):
+    from aws_gate import tokens
+
+    session, _ = aws
+    table = session.resource("dynamodb").Table(f"{PREFIX}-tokens")
+    token_id, token, secret_hash = tokens.generate()
+    now = int(time.time())
+    table.put_item(
+        Item={
+            "token_id": token_id,
+            "owner": "e2e",
+            "secret_hash": secret_hash,
+            # No Resource: STS rejects it as MalformedPolicyDocument.
+            "policy": json.dumps(policy({"Effect": "Allow", "Action": "ec2:DescribeInstances"})),
+            "modes": ["proxy"],
+            "session_seconds": 3600,
+            "expires_at": now + 7200,
+            "status": "active",
+            "created_at": now,
+        }
+    )
+    try:
+        status, body = cli(token, "ec2", "describe-instances")
+        assert status == 400 and body["error"] == "GateBadRequest" and body["message"]
+    finally:
+        admin("revoke", token_id)
+
+
+@pytest.mark.parametrize(
+    ("modes", "hint"), [("proxy", "Ask your token's issuer"), ("proxy,vend", "aws --profile gate")]
+)
+def test_unsupported_command_hint(issue, modes, hint):
+    describe = {"Effect": "Allow", "Action": "ec2:DescribeInstances", "Resource": "*"}
+    status, body = cli(issue(policy(describe), modes), "s3", "ls")
+    assert status == 200 and body["exit_code"] == 2 and hint in body["stderr"]
+
+
+def test_vend_then_revoke(aws, issue):
+    import boto3
+    from botocore.exceptions import ClientError
+
+    _, account = aws
+    statement = {
+        "Effect": "Allow",
+        "Action": "ec2:StartInstances",
+        "Resource": instance_arn(account, INSTANCE),
+    }
+    token = issue(policy(statement), "proxy,vend")
+    status, creds = gate("/vend", token)
+    assert status == 200 and creds["Version"] == 1
+
+    def dry_run_code():
+        # A new client (so a new connection) each time: EC2 keeps authorizing a connection
+        # opened before the revoke for a few minutes (~4 observed), so a reused client would
+        # measure that cache, not the deny policy.
+        ec2 = boto3.client(
+            "ec2",
+            region_name=REGION,
+            aws_access_key_id=creds["AccessKeyId"],
+            aws_secret_access_key=creds["SecretAccessKey"],
+            aws_session_token=creds["SessionToken"],
+        )
+        try:
+            ec2.start_instances(InstanceIds=[INSTANCE], DryRun=True)
+        except ClientError as e:
+            return e.response["Error"]["Code"]
+
+    assert dry_run_code() == "DryRunOperation"
+    assert admin("revoke", token.split(".")[0]).returncode == 0
+    deadline = time.monotonic() + 120
+    while (code := dry_run_code()) != "UnauthorizedOperation":
+        assert code == "DryRunOperation", f"unexpected result while polling: {code}"
+        assert time.monotonic() < deadline, "vended creds still work two minutes after revoke"
+        time.sleep(5)
+    assert gate("/vend", token)[0] == 401
+    assert cli(token, "ec2", "describe-instances")[0] == 401
+
+
+def test_operator_cannot_assume_exec(aws):
+    from botocore.exceptions import ClientError
+
+    session, account = aws
+    with pytest.raises(ClientError) as e:
+        session.client("sts").assume_role(
+            RoleArn=f"arn:aws:iam::{account}:role/{PREFIX}-exec", RoleSessionName="gk_operator"
+        )
+    assert e.value.response["Error"]["Code"] == "AccessDenied"
+
+
+def test_exec_trust_policy(aws):
+    session, _ = aws
+    trust = session.client("iam").get_role(RoleName=f"{PREFIX}-exec")["Role"]
+    statements = trust["AssumeRolePolicyDocument"]["Statement"]
+    by_action = {s["Action"]: s["Condition"]["StringLike"] for s in statements}
+    assert set(by_action) == {"sts:AssumeRole", "sts:SetSourceIdentity"}
+    assume = by_action["sts:AssumeRole"]
+    assert assume["sts:RoleSessionName"] == "gk_*" and assume["sts:SourceIdentity"] == "gk_*"
+    assert by_action["sts:SetSourceIdentity"] == {"sts:SourceIdentity": "gk_*"}
+
+
+def test_function_url_permissions(aws):
+    session, _ = aws
+    doc = json.loads(session.client("lambda").get_policy(FunctionName=f"{PREFIX}-gate")["Policy"])
+    by_action = {s["Action"]: s for s in doc["Statement"]}
+    assert by_action["lambda:InvokeFunctionUrl"]["Principal"] == "*"
+    invoke = by_action["lambda:InvokeFunction"]
+    assert "lambda:InvokedViaFunctionUrl" in json.dumps(invoke.get("Condition", {}))
+
+
+def test_latency(issue):
+    describe = {"Effect": "Allow", "Action": "ec2:DescribeInstances", "Resource": "*"}
+    token = issue(policy(describe))
+    for label in ("first", "warm"):
+        start = time.monotonic()
+        status, _ = cli(token, "ec2", "describe-instances", "--max-items", "1")
+        print(f"/cli ec2 describe-instances {label}: {time.monotonic() - start:.2f}s ({status})")
+        assert status == 200

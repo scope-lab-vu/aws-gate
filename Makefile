@@ -1,0 +1,86 @@
+.PHONY: fmt lint test e2e client image-tag image tf-bootstrap tf-init tf-bootstrap-ecr tf-plan tf-apply tf-destroy-gate
+
+PREFIX ?= aws-gate
+REGION ?= us-east-1
+
+# Evaluated only by the targets that use them (recursive `=`), so fmt/lint/test need no AWS creds.
+# Looked up once on first use, then cached.
+ACCOUNT_ID = $(eval ACCOUNT_ID := $(or $(shell aws sts get-caller-identity --query Account \
+	--output text 2>/dev/null),$(error no AWS credentials; log in first)))$(ACCOUNT_ID)
+REPO = $(ACCOUNT_ID).dkr.ecr.$(REGION).amazonaws.com/$(PREFIX)
+# Content tag: changes only when an image input changes at HEAD. A missing input is an
+# error, never a hash of git's error text (tags are immutable).
+IMAGE_INPUTS = $(shell for p in src lambda pyproject.toml uv.lock Dockerfile; do \
+	git rev-parse --verify -q "HEAD:$$p" || echo MISSING; done)
+IMAGE_TAG = $(if $(filter MISSING,$(IMAGE_INPUTS)),$(error commit src/, lambda/, pyproject.toml, \
+	uv.lock and Dockerfile first),$(shell echo $(IMAGE_INPUTS) | shasum -a 256 | cut -c1-16))
+IMAGE_DIGEST = $(or $(filter sha256:%,$(shell aws ecr describe-images --region $(REGION) \
+	--repository-name $(PREFIX) --image-ids imageTag=$(IMAGE_TAG) \
+	--query 'imageDetails[0].imageDigest' --output text 2>/dev/null)),$(error no image \
+	$(IMAGE_TAG) in ECR; run make image first))
+TF_VARS = -var prefix=$(PREFIX) -var region=$(REGION)
+
+fmt:
+	uv run ruff format .
+	uv run ruff check --fix .
+	gofmt -w client
+	terraform fmt -recursive terraform
+
+lint:
+	uv run ruff format --check .
+	uv run ruff check .
+	cd client && go vet ./... && test -z "$$(gofmt -l .)"
+	terraform fmt -check -recursive terraform
+
+# Two pytest sessions: importing awscli redirects `import botocore` for the whole process.
+test:
+	uv run pytest
+	uv run pytest tests/runner
+	cd client && go test ./...
+
+# Needs E2E_INSTANCE_ID, optionally E2E_OTHER_INSTANCE_ID (real instances; calls use --dry-run).
+e2e: client
+	E2E=1 AWS_GATE_PREFIX=$(PREFIX) AWS_GATE_REGION=$(REGION) \
+	AWS_GATE_URL=$$(terraform -chdir=terraform/main output -raw function_url) \
+	uv run pytest tests/e2e -v
+
+client:
+	cd client && go build -ldflags "-X main.version=dev" -o ../build/aws-gate .
+
+image-tag:
+	@echo $(IMAGE_TAG)
+
+# Build from `git archive HEAD` so the image holds exactly what the tag describes.
+image:
+	@if aws ecr describe-images --region $(REGION) --repository-name $(PREFIX) \
+		--image-ids imageTag=$(IMAGE_TAG) >/dev/null 2>&1; then \
+		echo "$(REPO):$(IMAGE_TAG) already in ECR"; exit 0; fi; \
+	aws ecr get-login-password --region $(REGION) | docker login --username AWS --password-stdin $(REPO) && \
+	git archive HEAD | docker buildx build --platform linux/amd64 --provenance=false \
+		-t $(REPO):$(IMAGE_TAG) --push -
+
+tf-bootstrap:
+	terraform -chdir=terraform/bootstrap init
+	terraform -chdir=terraform/bootstrap apply $(TF_VARS)
+
+tf-init:
+	terraform -chdir=terraform/main init \
+		-backend-config=bucket=$(PREFIX)-tfstate-$(ACCOUNT_ID) \
+		-backend-config=key=$(PREFIX)/terraform.tfstate \
+		-backend-config=region=$(REGION)
+
+# First deploy only: the image repository must exist before `make image`.
+tf-bootstrap-ecr:
+	terraform -chdir=terraform/main apply $(TF_VARS) -target=module.gate.aws_ecr_repository.this
+
+tf-plan:
+	terraform -chdir=terraform/main plan $(TF_VARS) -var image_uri=$(REPO)@$(IMAGE_DIGEST)
+
+tf-apply:
+	terraform -chdir=terraform/main apply $(TF_VARS) -var image_uri=$(REPO)@$(IMAGE_DIGEST)
+
+# Compromise response: replaces every role, both functions and the image repo, keeping the
+# tokens table and the log groups. Then: make tf-bootstrap-ecr image tf-apply (revoked tokens
+# stay revoked) and send token holders the new gate URL.
+tf-destroy-gate:
+	terraform -chdir=terraform/main destroy $(TF_VARS) -target=module.gate

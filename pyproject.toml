@@ -18,7 +18,7 @@ lambda = [
 ]
 dev = [
     "aws-gate[lambda]",
-    "moto[server,dynamodb,iam,ec2,sts,sns]>=5.1",
+    "moto[server,dynamodb,iam,ec2,sts,sns]>=5.2.7",
     "pytest>=8.0",
     "ruff>=0.14",
 ]

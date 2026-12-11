@@ -1,7 +1,19 @@
-# aws-gate
+<p align="center">
+  <img src="docs/assets/banner.png" alt="aws-gate banner" width="640">
+</p>
 
-Give someone narrowly scoped access to an AWS account without creating an IAM user or an
-Identity Center login for them.
+<p align="center">
+  <em>Give someone narrowly scoped access to an AWS account without creating an IAM user or an
+  Identity Center login for them.</em>
+</p>
+
+<p align="center">
+  <a href="https://github.com/scope-lab-vu/aws-gate/releases/latest"><img src="https://img.shields.io/github/v/release/scope-lab-vu/aws-gate?color=blue" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-lightgrey" alt="License: MIT"></a>
+  <a href="https://github.com/scope-lab-vu/aws-gate/actions/workflows/ci.yml"><img src="https://github.com/scope-lab-vu/aws-gate/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+</p>
+
+---
 
 An admin issues a **bearer token** that carries an **IAM policy**. The token holder uses it
 in one of two ways:
@@ -15,6 +27,11 @@ The gate doesn't evaluate policies itself. Every request assumes a ceiling role 
 token's policy attached as an STS session policy, so **AWS IAM enforces each token**:
 wildcards, conditions, tags and explicit denies all behave exactly as in IAM. One `revoke`
 cuts off a token's proxy access and any credentials it was vended.
+
+> [!TIP]
+> Prefer **proxy** tokens for fixed tasks such as starting and stopping an instance: nothing
+> leaves AWS, and a revoke takes effect on the next call. Use **vend** only for people who
+> need real tooling.
 
 ## Contents
 
@@ -60,6 +77,21 @@ flowchart LR
     awscli -- "narrowed creds" --> services
     admincli -- "create / revoke tokens" --> ddb
     admincli -- "rebuild deny list" --> revs
+
+    classDef client fill:#1f6feb,stroke:#0b3d91,color:#ffffff
+    classDef lambda fill:#e8590c,stroke:#a33f06,color:#ffffff
+    classDef data fill:#2f9e44,stroke:#1b5e28,color:#ffffff
+    classDef iam fill:#c2255c,stroke:#7f1239,color:#ffffff
+    classDef svc fill:#495057,stroke:#212529,color:#ffffff
+    class cli,awscli,admincli client
+    class url,gate,runner lambda
+    class ddb data
+    class sts,ceiling,guard,revs iam
+    class services svc
+    style laptop fill:#1f6feb22,stroke:#1f6feb
+    style admin fill:#1f6feb22,stroke:#1f6feb
+    style aws fill:#ff990014,stroke:#ff9900
+    style exec fill:#c2255c22,stroke:#c2255c
 ```
 
 **How a request flows:**
@@ -112,10 +144,21 @@ resources, among others). Revoking a token stops it at the gate and denies its s
 See **[docs/security.md](docs/security.md)** for each protective layer and the limits to know
 before issuing broad tokens.
 
+> [!IMPORTANT]
+> Revocation stops the token, not what it left behind. Access that doesn't carry the token's
+> identity (an SSH key on an instance, a bucket policy that grants another account, secrets
+> it read) outlives it, so issue broad tokens only to people you'd trust with that access
+> directly.
+
 ## Deploying
 
 The gate is deployed per AWS account with Terraform and `make`. See
 **[docs/deploy.md](docs/deploy.md)** for prerequisites, the Function URL check and the steps.
+
+> [!NOTE]
+> The gate is reached through a public Lambda Function URL, with the bearer token as the
+> authentication. Some organizations block or flag public Function URLs; check yours before
+> the first deploy.
 
 ## Contributing
 

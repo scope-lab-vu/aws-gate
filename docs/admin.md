@@ -10,8 +10,11 @@ export AWS_PROFILE=<operator-profile>
 ```
 
 All admin commands take `--prefix` (default `aws-gate`) and `--region`. Resource names
-derive from them. `--region` defaults to your AWS config, not to the deploy default: pass
-the same region you deployed with (`REGION=` for `make`, default `us-east-1`).
+derive from them.
+
+> [!NOTE]
+> `--region` defaults to your AWS config, not to the deploy default. Pass the same region you
+> deployed with (`REGION=` for `make`, default `us-east-1`).
 
 ## 1. Write the token's policy
 
@@ -38,10 +41,12 @@ Example: start, stop and reboot one instance, and list instances:
 Rules for policies:
 - At most 2,048 characters once minified. That is STS's limit for session policies.
 - `create-token` validates the policy with IAM Access Analyzer and refuses errors.
-- If an instance's EBS volumes use a customer-managed KMS key, starting it also needs
-  `kms:CreateGrant` with the condition `kms:GrantIsForAWSResource = true`, in both the ceiling
-  and the token policy, and the key policy must delegate to IAM. Without it the instance stops
-  again immediately.
+
+> [!NOTE]
+> If an instance's EBS volumes use a customer-managed KMS key, starting it also needs
+> `kms:CreateGrant` with the condition `kms:GrantIsForAWSResource = true`, in both the ceiling
+> and the token policy, and the key policy must delegate to IAM. Without it the instance stops
+> again immediately.
 
 ## 2. Create the token
 
@@ -54,9 +59,11 @@ aws-gate-admin create-token \
   # --session-seconds 3600 # vend credential lifetime, 1800–3600 (default 3600)
 ```
 
-The token is printed **once**; only its hash is stored. Send it over a private channel, along
-with the gate URL and a link to [docs/client.md](client.md). Keep policy files out of
-version control (`policies/` is gitignored).
+> [!IMPORTANT]
+> The token is printed **once**; only its hash is stored. Send it over a private channel, along
+> with the gate URL and a link to [docs/client.md](client.md).
+
+Keep policy files out of version control (`policies/` is gitignored).
 
 Choosing a mode:
 - **`proxy`** is the default: nothing leaves AWS, and revocation takes effect on the next
@@ -77,10 +84,12 @@ aws-gate-admin revoke-all            # emergency: revoke every token
 `revoke` has two effects:
 1. The token is refused at once on every gate endpoint.
 2. The token's session id is added to the deny list on `aws-gate-exec`. Credentials already
-   handed out stop working within seconds on new connections, as IAM propagates. A
-   connection to an AWS service that was already open can keep being authorized for a few
-   minutes (about 4 observed with EC2), so a long-running SDK client may get through a little
-   longer.
+   handed out stop working within seconds on new connections, as IAM propagates.
+
+> [!NOTE]
+> A connection to an AWS service that was already open can keep being authorized for a few
+> minutes after a revoke (about 4 observed with EC2), so a long-running SDK client may get
+> through a little longer.
 
 Entries drop off the deny list once no session could still be alive (just over an hour).
 Re-running `revoke` on a revoked token rebuilds the deny list, which is the retry if a revoke
@@ -133,15 +142,17 @@ holders **cannot**:
 - **Use Identity Center or share resources out of the account** (`sso`, `identitystore`,
   `ram`).
 
-What they **can** still do with a broad ceiling, and revocation does not undo: leave access
-that doesn't carry the token's identity. For example an SSH key or SSM session on an instance
-that has a role, a bucket, queue, topic or key policy that grants another account, secrets
-they read, or an ECR login. Revocation stops the token, not what it left behind, so issue
-broad tokens only to people you would trust with that access directly.
+> [!WARNING]
+> What they **can** still do with a broad ceiling, and revocation does not undo: leave access
+> that doesn't carry the token's identity. For example an SSH key or SSM session on an
+> instance that has a role, a bucket, queue, topic or key policy that grants another account,
+> secrets they read, or an ECR login. Revocation stops the token, not what it left behind, so
+> issue broad tokens only to people you would trust with that access directly.
 
-**Never grant actions that run code as another principal or that return credentials.** For
-example: `ssm:SendCommand`, `ssm:StartSession`, `ec2-instance-connect:SendSSHPublicKey`,
-`ec2:ModifyInstanceAttribute`, `lambda:UpdateFunctionCode`, `ecs:ExecuteCommand`,
-`ecr:GetAuthorizationToken`, `redshift:GetClusterCredentials`. Whatever those yield doesn't
-carry the token's identity, so revocation can't reach it. That's true even for proxy-only
-tokens, because the proxy returns results.
+> [!CAUTION]
+> **Never grant actions that run code as another principal or that return credentials.** For
+> example: `ssm:SendCommand`, `ssm:StartSession`, `ec2-instance-connect:SendSSHPublicKey`,
+> `ec2:ModifyInstanceAttribute`, `lambda:UpdateFunctionCode`, `ecs:ExecuteCommand`,
+> `ecr:GetAuthorizationToken`, `redshift:GetClusterCredentials`. Whatever those yield doesn't
+> carry the token's identity, so revocation can't reach it. That's true even for proxy-only
+> tokens, because the proxy returns results.

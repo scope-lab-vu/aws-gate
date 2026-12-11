@@ -1,7 +1,9 @@
 # Using an aws-gate token
 
 You need two things from whoever issued your token: the token (`gk_….…`) and the gate URL.
-Treat the token like a password.
+
+> [!WARNING]
+> Treat the token like a password. Don't paste it into chats, scripts or shell history.
 
 ## Install
 
@@ -38,6 +40,10 @@ On Windows the files are `%USERPROFILE%\.config\aws-gate\token` and `url`. The e
 variables `AWS_GATE_TOKEN` and `AWS_GATE_URL` override the files. There's no
 `--token` flag, so the token never ends up in shell history or `ps`.
 
+> [!TIP]
+> Test the setup with a read-only command first, such as
+> `aws-gate ec2 describe-instances --max-items 1`.
+
 ## Proxy: AWS CLI commands through the gate
 
 Type a normal AWS CLI command with `aws-gate` in place of `aws`. The command runs inside AWS,
@@ -57,10 +63,12 @@ aws-gate ec2 describe-instances --instance-ids i-0abc123def4567890 \
 aws-gate ec2 stop-instances --instance-ids i-0abc123def4567890
 ```
 
+> [!NOTE]
+> Commands run in the gate's region unless you pass `--region`. Your local AWS profiles and
+> `AWS_REGION` aren't used.
+
 `--query`, `--output`, `--region`, pagination (`--max-items`, `--page-size`) and shorthand
-syntax work as usual. `file://` arguments are read on your machine and sent as text. Commands
-run in the gate's region unless you pass `--region`; your local AWS profiles and
-`AWS_REGION` aren't used.
+syntax work as usual. `file://` arguments are read on your machine and sent as text.
 
 What the proxy doesn't do:
 
@@ -82,7 +90,10 @@ proxy, `aws-gate` says so and points you to vend.
 
 ## Vend
 
-This works only if your token was issued with `vend` mode. Install the
+> [!NOTE]
+> Vend works only if your token was issued with `vend` mode.
+
+Install the
 [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html)
 and add a profile to `~/.aws/config`:
 

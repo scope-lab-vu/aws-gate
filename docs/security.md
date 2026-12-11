@@ -16,9 +16,9 @@
 
 - **Revocation covers token holders, not a compromise of the gate itself.** Anyone holding
   the gate role's credentials could assume the exec role under a fresh name. The response is
-  `make tf-destroy-gate` (see [Deploying](deploy.md)), which replaces every role, both functions and the image repository
-  while keeping the tokens table and the log groups, then `make tf-bootstrap-ecr image
-  tf-apply`. Revoked tokens stay revoked; reissue any token you believe was exposed. The gate
+  `make tf-destroy-gate` (see [Deploying](deploy.md)), which replaces every role, both
+  functions and the image repository while keeping the tokens table and the log groups, then
+  `make tf-bootstrap-ecr image tf-apply`. Revoked tokens stay revoked; reissue any token you believe was exposed. The gate
   URL changes, so send the new one to token holders.
 - **Session policies don't restrict resource-based policies** (such as bucket policies) that
   name the session's ARN directly as principal.
@@ -31,5 +31,7 @@
   EC2's; output is limited to roughly 3–5 MB and 25 seconds. Use vend for those.
 - **`sts:*` is denied**, so `sts:DecodeAuthorizationMessage` isn't available. `iam:*` is
   denied, so Terraform `aws_iam_*` data sources fail in vend mode.
-- **Never log tokens.** Keep them out of shell history and scripts; the client reads them from
-  a file or an environment variable only.
+
+> [!CAUTION]
+> **Never log tokens.** Keep them out of shell history and scripts; the client reads them from
+> a file or an environment variable only.

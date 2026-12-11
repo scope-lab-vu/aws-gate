@@ -7,13 +7,14 @@ Prerequisites: Terraform ≥ 1.11, the AWS CLI, Docker with buildx, uv, Go (for
 policies, Lambda, ECR, DynamoDB, CloudWatch Logs and S3. The account needs at least 100 unreserved Lambda
 concurrency left after reserving `2 × reserved_concurrency`.
 
-**Public Function URL.** The gate is reached through a Lambda Function URL with auth type
-`NONE`; the bearer token is the authentication. That needs a resource policy granting
-principal `*`. Some organizations block that with service control policies, or flag it if
-they run AWS Security Hub (control Lambda.1). Before the first deploy, create a throwaway
-Function URL in the target account with both permissions (`lambda:InvokeFunctionUrl`, and
-`lambda:InvokeFunction` with `--invoked-via-function-url`) and `curl` it. If public Function
-URLs aren't allowed, front the gate with an API Gateway REST API instead.
+> [!IMPORTANT]
+> **Check that public Function URLs are allowed.** The gate is reached through a Lambda Function URL with auth type
+> `NONE`; the bearer token is the authentication. That needs a resource policy granting
+> principal `*`. Some organizations block that with service control policies, or flag it if
+> they run AWS Security Hub (control Lambda.1). Before the first deploy, create a throwaway
+> Function URL in the target account with both permissions (`lambda:InvokeFunctionUrl`, and
+> `lambda:InvokeFunction` with `--invoked-via-function-url`) and `curl` it. If public Function
+> URLs aren't allowed, front the gate with an API Gateway REST API instead.
 
 ```bash
 # 1. One-time per account: Terraform state bucket <prefix>-tfstate-<account id> (S3 native
@@ -40,9 +41,11 @@ make e2e E2E_INSTANCE_ID=<instance> [E2E_OTHER_INSTANCE_ID=<another instance>]
 
 All targets take `PREFIX=` and `REGION=` (defaults `aws-gate`, `us-east-1`).
 
-To ship new code, commit it, then run `make image && make tf-apply`. Commits that change only
-Terraform or docs keep the same image tag and cause no Lambda update.
+> [!TIP]
+> To ship new code, commit it, then run `make image && make tf-apply`. Commits that change only
+> Terraform or docs keep the same image tag and cause no Lambda update.
 
-Terraform never manages the `aws-gate-revocations` inline policy, so applies never undo a
-revocation. Don't add `inline_policy`, `managed_policy_arns`, or the `*_exclusive` IAM
-resources to the exec role; a test enforces this.
+> [!WARNING]
+> Terraform never manages the `aws-gate-revocations` inline policy, so applies never undo a
+> revocation. Don't add `inline_policy`, `managed_policy_arns`, or the `*_exclusive` IAM
+> resources to the exec role; a test enforces this.

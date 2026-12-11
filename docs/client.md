@@ -48,19 +48,21 @@ go install github.com/scope-lab-vu/aws-gate/cmd/aws-gate@latest
 ## Set up your token
 
 ```bash
-mkdir -p ~/.config/aws-gate
-( umask 077
-  printf '%s' 'gk_xxxxxxxxxxxxxxxxxxxx.<secret>' > ~/.config/aws-gate/token
-  printf '%s' 'https://<id>.lambda-url.us-east-1.on.aws/' > ~/.config/aws-gate/url )
+aws-gate setup
 ```
 
-On Windows the files are `%USERPROFILE%\.config\aws-gate\token` and `url`. The environment
-variables `AWS_GATE_TOKEN` and `AWS_GATE_URL` override the files. There's no
-`--token` flag, so the token never ends up in shell history or `ps`.
+It asks for the gate URL and the token (the token isn't shown as you type or paste it),
+checks both with the gate, and saves them, readable only by you, in `~/.config/aws-gate/`
+(`%USERPROFILE%\.config\aws-gate\` on Windows). Nothing is saved if the gate refuses them.
 
-> [!TIP]
-> Test the setup with a read-only command first, such as
-> `aws-gate ec2 describe-instances --max-items 1`.
+To set up without prompts, for example from a script, pass the URL and pipe the token in:
+
+```bash
+aws-gate setup --url https://<id>.lambda-url.us-east-1.on.aws/ < token.txt
+```
+
+The environment variables `AWS_GATE_URL` and `AWS_GATE_TOKEN` override the saved files.
+There's no `--token` flag, so the token never ends up in shell history or `ps`.
 
 ## Proxy: AWS CLI commands through the gate
 
@@ -113,7 +115,14 @@ proxy, `aws-gate` says so and points you to vend.
 
 Install the
 [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html)
-and add a profile to `~/.aws/config`:
+and add a profile that gets its credentials from `aws-gate vend`:
+
+```bash
+aws configure set credential_process "aws-gate vend" --profile gate
+aws configure set region us-east-1 --profile gate
+```
+
+That adds this to `~/.aws/config`:
 
 ```ini
 [profile gate]
@@ -143,7 +152,7 @@ command, so each command is a new session in the account's audit log.
 | `aws-gate: this command isn't available through the proxy …` | See [what the proxy doesn't do](#proxy-aws-cli-commands-through-the-gate), or check the spelling. Use vend if your token allows it. |
 | `GateUnauthorized` | Token missing, wrong, expired or revoked. |
 | `GateBadRequest` | The command's input is too large (a big `file://` file: use vend), the request was malformed, or AWS rejected your token's policy. Otherwise tell the issuer, with the message. |
-| `GateNotFound` | Wrong gate URL: check `~/.config/aws-gate/url` (the base URL, no extra path). |
+| `GateNotFound` | Wrong gate URL: run `aws-gate setup` again with the base URL (no extra path). |
 | `GateForbiddenMode` | Your token doesn't allow this mode, e.g. `vend` on a proxy-only token. |
 | `GateTokenExpiring` | Under 30 minutes left on the token; vend refuses. Ask for a new token. |
 | `GateResponseTooLarge` | Output too big for the proxy. Narrow the query. |

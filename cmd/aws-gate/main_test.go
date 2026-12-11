@@ -314,13 +314,13 @@ func TestHelpMakesNoRequest(t *testing.T) {
 func TestMissingConfig(t *testing.T) {
 	isolate(t)
 	code, _, stderr := runClient("ec2", "describe-instances")
-	if code != 255 || !strings.Contains(stderr, "no token configured: set AWS_GATE_TOKEN") {
+	if code != 255 || !strings.Contains(stderr, "no token configured: run aws-gate setup, or set AWS_GATE_TOKEN") {
 		t.Fatalf("got code=%d stderr=%q", code, stderr)
 	}
 
 	t.Setenv("AWS_GATE_TOKEN", testToken)
 	code, _, stderr = runClient("vend")
-	if code != 255 || !strings.Contains(stderr, "no url configured: set AWS_GATE_URL") {
+	if code != 255 || !strings.Contains(stderr, "no url configured: run aws-gate setup, or set AWS_GATE_URL") {
 		t.Fatalf("got code=%d stderr=%q", code, stderr)
 	}
 }

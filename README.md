@@ -123,19 +123,28 @@ Each function has its own IAM role, which keeps powers apart:
 
 ## Using a token
 
-Install the client:
+Install the client, then save the gate URL and token you were given:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/scope-lab-vu/aws-gate/main/install.sh | sh
+aws-gate setup
 ```
 
-See **[docs/client.md](docs/client.md)** for other install options, setting up the token,
-proxy examples, vend mode and what errors mean. In short:
+**Proxy:** type AWS CLI commands with `aws-gate` in place of `aws`:
 
 ```bash
-aws-gate ec2 describe-instances --instance-ids i-0abc123def4567890
 aws-gate ec2 start-instances --instance-ids i-0abc123def4567890
 ```
+
+**Vend** (if your token allows it): add an AWS profile once, then use any AWS tool with it:
+
+```bash
+aws configure set credential_process "aws-gate vend" --profile gate
+aws --profile gate s3 ls
+```
+
+See **[docs/client.md](docs/client.md)** for other install options, more examples and what
+errors mean.
 
 ## Issuing tokens
 

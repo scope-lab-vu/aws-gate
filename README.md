@@ -107,38 +107,37 @@ IAM pieces:
 - **Revocations**, a deny list on that role that `aws-gate-admin` keeps up to date.
 
 ```mermaid
-flowchart LR
-    subgraph laptop["Token holder's machine"]
-        cli["aws-gate (Go binary)"]
-        awscli["AWS CLI / SDK / Terraform<br/>(vend mode)"]
-    end
-
-    subgraph admin["Admin's machine"]
-        admincli["aws-gate-admin<br/>(operator credentials)"]
-    end
-
+flowchart RL
     subgraph aws["AWS account"]
-        url["Function URL<br/>(bearer-token auth)"]
-        gate["Lambda: aws-gate-gate"]
-        runner["Lambda: aws-gate-runner<br/>(logs-only role, locked-down AWS CLI)"]
-        ddb[("DynamoDB<br/>aws-gate-tokens")]
+        subgraph gate["Lambda: aws-gate-gate"]
+            url["Function URL<br/>(bearer-token auth)"]
+        end
         sts["STS AssumeRole<br/>Policy = token policy<br/>SessionName = SourceIdentity = token id"]
         subgraph exec["IAM role: aws-gate-exec"]
             ceiling["aws-gate-ceiling<br/>(max any token can get)"]
             guard["aws-gate-guardrails<br/>(explicit denies)"]
             revs["aws-gate-revocations<br/>(inline deny, admin-managed)"]
         end
+        ddb[("DynamoDB<br/>aws-gate-tokens")]
+        runner["Lambda: aws-gate-runner<br/>(logs-only role, locked-down AWS CLI)"]
         services["AWS services"]
     end
-
-    cli -- "HTTPS + Bearer token" --> url --> gate
+    subgraph laptop["Token holder's machine"]
+        cli["aws-gate (Go binary)"]
+        awscli["AWS CLI / SDK / Terraform<br/>(vend mode)"]
+    end
+    subgraph admin["Admin's machine"]
+        admincli["aws-gate-admin<br/>(operator credentials)"]
+    end
+    cli <-- "HTTPS + Bearer token<br/>(vend: temp creds back)" --> url
     gate -- "verify token" --> ddb
     gate -- "assume, narrowed" --> sts --> exec
     gate -- "proxy: args + narrowed creds" --> runner --> services
-    gate -. "vend: temp creds" .-> cli
-    awscli -- "narrowed creds" --> services
-    admincli -- "create / revoke tokens" --> ddb
+    awscli -- "narrowed creds<br/>(via credential_process)" --> services
     admincli -- "rebuild deny list" --> revs
+    runner ~~~ guard
+    runner ~~~ ceiling
+    admincli -- "create / revoke tokens" --> ddb
 
     classDef client fill:#1f6feb,stroke:#0b3d91,color:#ffffff
     classDef lambda fill:#e8590c,stroke:#a33f06,color:#ffffff
@@ -146,7 +145,7 @@ flowchart LR
     classDef iam fill:#c2255c,stroke:#7f1239,color:#ffffff
     classDef svc fill:#495057,stroke:#212529,color:#ffffff
     class cli,awscli,admincli client
-    class url,gate,runner lambda
+    class url,runner lambda
     class ddb data
     class sts,ceiling,guard,revs iam
     class services svc
@@ -154,6 +153,7 @@ flowchart LR
     style admin fill:#1f6feb22,stroke:#1f6feb
     style aws fill:#ff990014,stroke:#ff9900
     style exec fill:#c2255c22,stroke:#c2255c
+    style gate fill:#e8590c22,stroke:#e8590c
 ```
 
 **How a request flows:**

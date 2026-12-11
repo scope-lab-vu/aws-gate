@@ -27,7 +27,7 @@ dev = [
 aws-gate-admin = "aws_gate.admin:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/aws_gate", "lambda/aws_gate_lambda"]
+packages = ["src/aws_gate", "src/aws_gate_lambda"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests/gate", "tests/admin"]
@@ -41,7 +41,7 @@ select = ["E", "F", "I", "UP"]
 
 [tool.ruff.lint.per-file-ignores]
 # The runner sets its lockdown environment before importing awscli.
-"lambda/aws_gate_lambda/runner.py" = ["E402"]
+"src/aws_gate_lambda/runner.py" = ["E402"]
 # Test conftests set fake credentials and gate env vars before importing boto3 or the gate.
 "tests/*/conftest.py" = ["E402"]
 

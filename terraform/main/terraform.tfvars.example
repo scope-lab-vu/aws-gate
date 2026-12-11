@@ -13,7 +13,7 @@ log_retention_days   = 90
 # that access indefinitely: it survives revocation.
 # ceiling_policy_statements = [ ... ]
 #
-# Or a broad ceiling from a managed policy (the guardrails still apply; see the
-# README's "Changing the ceiling" for what that blocks and what it can't undo):
+# Or a broad ceiling from a managed policy (the guardrails still apply; see
+# docs/admin.md, "Changing the ceiling", for what that blocks and what it can't undo):
 # ceiling_policy_statements = []
 # ceiling_policy_arns       = ["arn:aws:iam::aws:policy/PowerUserAccess"]

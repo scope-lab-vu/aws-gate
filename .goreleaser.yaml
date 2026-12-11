@@ -4,7 +4,7 @@ project_name: aws-gate
 
 builds:
   - id: aws-gate
-    dir: client
+    dir: cmd/aws-gate
     binary: aws-gate
     env:
       - CGO_ENABLED=0

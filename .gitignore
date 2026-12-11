@@ -16,7 +16,7 @@ tfplan
 *.tfplan
 
 # Build artifacts
-/client/aws-gate
+/cmd/aws-gate/aws-gate
 dist/
 build/
 

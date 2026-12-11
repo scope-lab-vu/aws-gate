@@ -92,20 +92,21 @@ syntax work as usual. `file://` arguments are read on your machine and sent as t
 
 What the proxy doesn't do:
 
-- **Hand-written AWS CLI commands** such as `s3 cp`, `s3 sync`, `s3 ls` and `ec2 wait`. Use
+- **High-level commands** that aren't direct API calls, such as `s3 cp`, `s3 sync`, `s3 ls` and `ec2 wait`. Use
   the API commands instead (`s3api list-objects-v2`, polling `describe-instances`), or vend.
 - **Streaming operations** (S3 object upload and download, Lambda `invoke`, …), `fileb://`,
   and shorthand `@=file://`.
 - **`--debug`, `--endpoint-url`, `--profile`** and the other connection options.
-- **Argument shortcuts** other than EC2's (`run-instances --count`, security-group
-  `--protocol/--port/--cidr`): other commands take the API's own argument names.
+- **Shortcut options** the AWS CLI adds on top of the API, other than EC2's
+  (`run-instances --count`, security-group `--protocol/--port/--cidr`): other commands take
+  the API's own argument names.
 - **`help`**: it prints a link to the
   [AWS CLI v1 reference](https://docs.aws.amazon.com/cli/v1/reference/) instead.
 - **Big or slow results**: output is limited to roughly 3–5 MB and 25 seconds. Narrow the
   query with filters or `--max-items`.
 
-The proxy runs the AWS CLI v1, which gets no new services after 2027-07-15; v1 takes raw
-values for blob arguments where v2 takes base64. When a command isn't available through the
+The proxy runs the AWS CLI v1, which gets no new services after 2027-07-15. Binary arguments
+are passed as plain text, not base64. When a command isn't available through the
 proxy, `aws-gate` says so and points you to vend.
 
 ## Vend
@@ -140,8 +141,8 @@ AWS_PROFILE=gate python my_script.py   # boto3 picks up the profile
 
 The credentials last 30–60 minutes and refresh automatically, so long-running tools keep
 working. They stop working within seconds if your token is revoked (a few minutes for a
-connection a long-running tool already has open), and refreshing fails in
-the last ~25 minutes before the token expires. The AWS CLI runs `aws-gate vend` for every
+connection a long-running tool already has open), and vend refuses once less than 30 minutes
+remain on the token, so credentials stop refreshing then. The AWS CLI runs `aws-gate vend` for every
 command, so each command is a new session in the account's audit log.
 
 ## What errors mean

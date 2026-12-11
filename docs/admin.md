@@ -61,9 +61,9 @@ aws-gate-admin create-token \
 
 > [!IMPORTANT]
 > The token is printed **once**; only its hash is stored. Send it over a private channel, along
-> with the gate URL and a link to [docs/client.md](client.md).
+> with the gate URL ([how to get it](deploy.md)) and a link to [docs/client.md](client.md).
 
-Keep policy files out of version control (`policies/` is gitignored).
+Keep policy files out of version control; they name people and resources.
 
 Choosing a mode:
 - **`proxy`** is the default: nothing leaves AWS, and revocation takes effect on the next
@@ -88,7 +88,7 @@ aws-gate-admin revoke-all            # emergency: revoke every token
 
 > [!NOTE]
 > A connection to an AWS service that was already open can keep being authorized for a few
-> minutes after a revoke (about 4 observed with EC2), so a long-running SDK client may get
+> minutes after a revoke (typically under five), so a long-running SDK client may get
 > through a little longer.
 
 Entries drop off the deny list once no session could still be alive (just over an hour).

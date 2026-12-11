@@ -88,7 +88,7 @@ aws-gate ec2 describe-instances --instance-ids i-0abc123def4567890 \
   `AWS_REGION` don't apply to proxy commands.
 - `file://` arguments are read locally and sent as text.
 
-The proxy can't run hand-written AWS CLI commands (`s3 cp`, `s3 sync`, `s3 ls`,
+The proxy can't run high-level AWS CLI commands (`s3 cp`, `s3 sync`, `s3 ls`,
 `ec2 wait`), streaming operations, `fileb://`, `--debug`, `--endpoint-url` or
 `--profile`. Use the API form (`s3api list-objects-v2`; poll `describe-instances` instead
 of `ec2 wait`), or vend. Output is capped at a few MB and 25 seconds.
@@ -129,7 +129,7 @@ Work through what you can check yourself before sending the user to the token's 
 | `GateUnauthorized` | Token wrong, expired or revoked, or a stale `AWS_GATE_TOKEN`. Re-run setup with the current token; if it still fails, give the issuer the token id. |
 | `GateForbiddenMode` | The token doesn't allow this mode (for example vend on a proxy-only token). |
 | `GateNotFound` | The URL has an extra path. Re-run setup with the base URL. |
-| `cannot reach the gate` | Network problem or wrong host. Check the URL; try `curl -sS -o /dev/null -w '%{http_code}\n' -X POST <url>/cli` (401 means the gate is reachable). |
+| `cannot reach the gate` | Network problem or wrong host. Check the URL; try `curl -sS -o /dev/null -w '%{http_code}\n' -X POST <url>cli` with `<url>` ending in `/` (401: reachable; 404: extra path or doubled `/`). |
 | `gate returned HTTP 403` | The account blocks the Function URL. Only the issuer can fix it. |
 | `GateResponseTooLarge`, `GateTimeout` | Narrow the query (`--query`, filters, `--max-items`). |
 | `the gate is busy; retry shortly` | Wait a few seconds and retry. |

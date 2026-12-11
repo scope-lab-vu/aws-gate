@@ -23,3 +23,4 @@ docs/                    client, admin, security and deploy guides
 ```
 
 The runner tests run in their own pytest session (`pytest tests/runner`) because importing
+the AWS CLI replaces `botocore` for the whole process.

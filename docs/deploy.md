@@ -14,7 +14,8 @@ concurrency left after reserving `2 × reserved_concurrency`.
 > they run AWS Security Hub (control Lambda.1). Before the first deploy, create a throwaway
 > Function URL in the target account with both permissions (`lambda:InvokeFunctionUrl`, and
 > `lambda:InvokeFunction` with `--invoked-via-function-url`) and `curl` it. If public Function
-> URLs aren't allowed, front the gate with an API Gateway REST API instead.
+> URLs aren't allowed, aws-gate doesn't support another front end yet; you would need to add an API Gateway REST
+> API yourself.
 
 ```bash
 # 1. One-time per account: Terraform state bucket <prefix>-tfstate-<account id> (S3 native
@@ -31,8 +32,10 @@ make tf-init
 make tf-bootstrap-ecr
 make image                # content-tagged; skips the build if the tag is already in ECR
 
-# 4. Deploy everything (both Lambdas pinned by image digest)
+# 4. Deploy everything (both Lambdas pinned by image digest), then get the gate URL to
+#    send to token holders
 make tf-apply
+terraform -chdir=terraform/main output -raw function_url
 
 # 5. Verify (operator credentials; uses real instances with --dry-run)
 make client
@@ -48,4 +51,4 @@ All targets take `PREFIX=` and `REGION=` (defaults `aws-gate`, `us-east-1`).
 > [!WARNING]
 > Terraform never manages the `aws-gate-revocations` inline policy, so applies never undo a
 > revocation. Don't add `inline_policy`, `managed_policy_arns`, or the `*_exclusive` IAM
-> resources to the exec role; a test enforces this.
+> resources to the exec role.

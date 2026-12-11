@@ -35,7 +35,7 @@ included. Revoking a token cuts off both its proxy access and any credentials it
 ## Contents
 
 - [Architecture](#architecture)
-- [Using a token](#using-a-token)
+- [Using a token](#using-a-token) ([with AI agents](#use-with-ai-agents))
 - [Issuing tokens](#issuing-tokens)
 - [Security model and limits](#security-model-and-limits)
 - [Deploying](#deploying)
@@ -145,6 +145,24 @@ aws --profile gate s3 ls
 
 See **[docs/client.md](docs/client.md)** for other install options, more examples and what
 errors mean.
+
+### Use with AI agents
+
+aws-gate ships an [agent skill](https://agentskills.io) at [`skills/aws-gate/`](skills/aws-gate/)
+so coding agents can run commands through the gate for you. Ask in plain language, for
+example *"start my instance"* or *"which of my instances are running?"*
+
+```bash
+npx skills add scope-lab-vu/aws-gate
+```
+
+The installer finds your local agents; add `--agent claude-code codex --global` to choose.
+To install by hand, copy `skills/aws-gate` into `~/.claude/skills/` (or another agent's
+skills folder).
+
+The skill runs only `aws-gate --version` without asking. Every AWS command goes through
+your agent's approval prompt, and the skill asks before any call that changes something.
+It never handles your token: `aws-gate setup` stays your step.
 
 ## Issuing tokens
 

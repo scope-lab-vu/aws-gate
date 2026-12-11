@@ -15,6 +15,7 @@ src/aws_gate/            shared token scheme and aws-gate-admin
 src/aws_gate_lambda/     gate handler (/cli, /vend) and runner handler (locked-down AWS CLI)
 cmd/aws-gate/            aws-gate Go client
 install.sh               client installer (curl | sh)
+skills/aws-gate/         agent skill for using a token
 terraform/bootstrap/     state bucket
 terraform/main/          data (tokens table) and gate (Lambdas, URL, roles, policies) modules
 tests/                   gate, admin, runner, e2e

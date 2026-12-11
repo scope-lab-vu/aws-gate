@@ -60,28 +60,32 @@ image:
 	git archive HEAD | docker buildx build --platform linux/amd64 --provenance=false \
 		-t $(REPO):$(IMAGE_TAG) --push -
 
+# One local-state workspace per account, so each account's state bucket is tracked apart.
 tf-bootstrap:
 	terraform -chdir=terraform/bootstrap init
+	terraform -chdir=terraform/bootstrap workspace select -or-create $(ACCOUNT_ID)
 	terraform -chdir=terraform/bootstrap apply $(TF_VARS)
 
+# Points the stack at the logged-in account's state bucket. The targets below rerun it, so
+# switching AWS accounts can never apply one account's state to another.
 tf-init:
-	terraform -chdir=terraform/main init \
+	terraform -chdir=terraform/main init -reconfigure -input=false \
 		-backend-config=bucket=$(PREFIX)-tfstate-$(ACCOUNT_ID) \
 		-backend-config=key=$(PREFIX)/terraform.tfstate \
 		-backend-config=region=$(REGION)
 
 # First deploy only: the image repository must exist before `make image`.
-tf-bootstrap-ecr:
+tf-bootstrap-ecr: tf-init
 	terraform -chdir=terraform/main apply $(TF_VARS) -target=module.gate.aws_ecr_repository.this
 
-tf-plan:
+tf-plan: tf-init
 	terraform -chdir=terraform/main plan $(TF_VARS) -var image_uri=$(REPO)@$(IMAGE_DIGEST)
 
-tf-apply:
+tf-apply: tf-init
 	terraform -chdir=terraform/main apply $(TF_VARS) -var image_uri=$(REPO)@$(IMAGE_DIGEST)
 
 # Compromise response: replaces every role, both functions and the image repo, keeping the
 # tokens table and the log groups. Then: make tf-bootstrap-ecr image tf-apply (revoked tokens
 # stay revoked) and send token holders the new gate URL.
-tf-destroy-gate:
+tf-destroy-gate: tf-init
 	terraform -chdir=terraform/main destroy $(TF_VARS) -target=module.gate

@@ -34,12 +34,65 @@ included. Revoking a token cuts off both its proxy access and any credentials it
 
 ## Contents
 
-- [Architecture](#architecture)
 - [Using a token](#using-a-token) ([with AI agents](#use-with-ai-agents))
 - [Issuing tokens](#issuing-tokens)
+- [Architecture](#architecture)
 - [Security model and limits](#security-model-and-limits)
 - [Deploying](#deploying)
 - [Contributing](#contributing)
+
+## Using a token
+
+Install the client, then save the gate URL and token you were given:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/scope-lab-vu/aws-gate/main/install.sh | sh
+aws-gate setup
+```
+
+**Proxy:** type AWS CLI commands with `aws-gate` in place of `aws`:
+
+```bash
+aws-gate ec2 start-instances --instance-ids i-0abc123def4567890
+```
+
+**Vend** (if your token allows it): add an AWS profile once, then use any AWS tool with it:
+
+```bash
+aws configure set credential_process "aws-gate vend" --profile gate
+aws --profile gate s3 ls
+```
+
+See **[docs/client.md](docs/client.md)** for other install options, more examples and what
+errors mean.
+
+### Use with AI agents
+
+aws-gate ships an [agent skill](https://agentskills.io) at [`skills/aws-gate/`](skills/aws-gate/)
+so coding agents can run commands through the gate for you. Ask in plain language, for
+example *"start my instance"* or *"which of my instances are running?"*
+
+```bash
+npx skills add scope-lab-vu/aws-gate
+```
+
+The installer finds your local agents; add `--agent claude-code codex --global` to choose.
+To install by hand, copy `skills/aws-gate` into `~/.claude/skills/` (or another agent's
+skills folder).
+
+The skill runs only `aws-gate --version` without asking. Every AWS command goes through
+your agent's approval prompt, and the skill asks before any call that changes something.
+It never handles your token: `aws-gate setup` stays your step.
+
+## Issuing tokens
+
+See **[docs/admin.md](docs/admin.md)** for operator setup, writing a token's policy, choosing
+a mode, revoking, auditing with CloudTrail and changing the most any token can get. In short:
+
+```bash
+aws-gate-admin create-token --owner alex --policy policies/alex-ec2.json --expires 90d
+aws-gate-admin revoke gk_xxxx
+```
 
 ## Architecture
 
@@ -120,59 +173,6 @@ Each function has its own IAM role, which keeps powers apart:
   holds nothing worth stealing.
 - **`aws-gate-exec`** can be assumed only by the gate, and only with a token id as the session
   name, so every session can be traced to a token and revoked.
-
-## Using a token
-
-Install the client, then save the gate URL and token you were given:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/scope-lab-vu/aws-gate/main/install.sh | sh
-aws-gate setup
-```
-
-**Proxy:** type AWS CLI commands with `aws-gate` in place of `aws`:
-
-```bash
-aws-gate ec2 start-instances --instance-ids i-0abc123def4567890
-```
-
-**Vend** (if your token allows it): add an AWS profile once, then use any AWS tool with it:
-
-```bash
-aws configure set credential_process "aws-gate vend" --profile gate
-aws --profile gate s3 ls
-```
-
-See **[docs/client.md](docs/client.md)** for other install options, more examples and what
-errors mean.
-
-### Use with AI agents
-
-aws-gate ships an [agent skill](https://agentskills.io) at [`skills/aws-gate/`](skills/aws-gate/)
-so coding agents can run commands through the gate for you. Ask in plain language, for
-example *"start my instance"* or *"which of my instances are running?"*
-
-```bash
-npx skills add scope-lab-vu/aws-gate
-```
-
-The installer finds your local agents; add `--agent claude-code codex --global` to choose.
-To install by hand, copy `skills/aws-gate` into `~/.claude/skills/` (or another agent's
-skills folder).
-
-The skill runs only `aws-gate --version` without asking. Every AWS command goes through
-your agent's approval prompt, and the skill asks before any call that changes something.
-It never handles your token: `aws-gate setup` stays your step.
-
-## Issuing tokens
-
-See **[docs/admin.md](docs/admin.md)** for operator setup, writing a token's policy, choosing
-a mode, revoking, auditing with CloudTrail and changing the ceiling. In short:
-
-```bash
-aws-gate-admin create-token --owner alex --policy policies/alex-ec2.json --expires 90d
-aws-gate-admin revoke gk_xxxx
-```
 
 ## Security model and limits
 

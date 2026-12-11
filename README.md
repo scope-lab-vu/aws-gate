@@ -28,9 +28,9 @@ policy behaves exactly like any other IAM policy, wildcards, conditions and expl
 included. Revoking a token cuts off both its proxy access and any credentials it was vended.
 
 > [!TIP]
-> Prefer **proxy** tokens for fixed tasks such as starting and stopping an instance: nothing
-> leaves AWS, and a revoke takes effect on the next call. Use **vend** only for people who
-> need Terraform, an SDK or the full AWS CLI.
+> For most tasks, **proxy** is simpler: there are no AWS credentials to set up, store or
+> refresh, just `aws-gate` where you'd type `aws`. Use **vend** when you need a tool the proxy
+> can't drive, such as Terraform, an SDK or the full AWS CLI.
 
 ## Contents
 

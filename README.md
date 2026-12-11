@@ -19,19 +19,18 @@ An admin issues a **bearer token** that carries an **IAM policy**. The token hol
 in one of two ways:
 
 - **Proxy**: type ordinary AWS CLI commands with `aws-gate` in place of `aws`. The command
-  runs inside AWS, and credentials never leave it.
+  runs inside AWS, and no AWS credentials ever reach the token holder's machine.
 - **Vend**: exchange the token for short-lived AWS credentials, which work with the real AWS
   CLI, SDKs and Terraform.
 
-The gate doesn't evaluate policies itself. Every request assumes a ceiling role with the
-token's policy attached as an STS session policy, so **AWS IAM enforces each token**:
-wildcards, conditions, tags and explicit denies all behave exactly as in IAM. One `revoke`
-cuts off a token's proxy access and any credentials it was vended.
+aws-gate doesn't check permissions itself: **AWS IAM enforces each token**, so a token's
+policy behaves exactly like any other IAM policy, wildcards, conditions and explicit denies
+included. Revoking a token cuts off both its proxy access and any credentials it was vended.
 
 > [!TIP]
 > Prefer **proxy** tokens for fixed tasks such as starting and stopping an instance: nothing
 > leaves AWS, and a revoke takes effect on the next call. Use **vend** only for people who
-> need real tooling.
+> need Terraform, an SDK or the full AWS CLI.
 
 ## Contents
 
@@ -43,6 +42,14 @@ cuts off a token's proxy access and any credentials it was vended.
 - [Contributing](#contributing)
 
 ## Architecture
+
+The gate is a Lambda function in the AWS account, reached over HTTPS. Behind it sit three
+IAM pieces:
+
+- **`aws-gate-exec`**, the role every token's requests run as. Its permissions are the
+  **ceiling**: the most any token can get.
+- **Guardrails**, explicit denies on that role that no token can override.
+- **Revocations**, a deny list on that role that `aws-gate-admin` keeps up to date.
 
 ```mermaid
 flowchart LR
@@ -96,24 +103,23 @@ flowchart LR
 
 **How a request flows:**
 
-1. The client sends the request with `Authorization: Bearer gk_…`.
+1. The client sends the request with the token (`gk_…`) as a bearer token.
 2. The gate checks the token in DynamoDB: secret hash, status, expiry, and whether the token
    allows this mode.
-3. The gate assumes `aws-gate-exec` with the token's policy as a session policy. The session's
-   permissions are the **intersection** of the exec role and the token policy.
-4. **Proxy:** the gate passes the command line and the narrowed credentials to the runner,
-   which runs a locked-down AWS CLI v1 and returns its output. **Vend:** the gate returns the
-   credentials to the caller.
+3. The gate assumes `aws-gate-exec` with the token's policy attached as an STS session
+   policy. The resulting credentials can do only what **both** the ceiling and the token's
+   policy allow, and they are named after the token id, so the deny list can target them.
+4. **Proxy:** the gate passes the command line and those credentials to the **runner**, a
+   second Lambda function that runs a locked-down AWS CLI v1 and returns its output.
+   **Vend:** the gate returns the credentials to the caller.
 
-The roles keep powers apart:
+Each function has its own IAM role, which keeps powers apart:
 
-- **`aws-gate-gate`** can only read the tokens table, assume the exec role and invoke the
-  runner.
-- **`aws-gate-runner`** can only write its own logs. It runs the token holder's command line,
-  so it holds nothing worth stealing.
-- **`aws-gate-exec`** is the ceiling. Only the gate can assume it, and only with a session name
-  and source identity of the form `gk_*`. Every session therefore carries the token id and can
-  be revoked.
+- **The gate** can only read the tokens table, assume `aws-gate-exec` and invoke the runner.
+- **The runner** can only write its own logs. It runs the token holder's command line, so it
+  holds nothing worth stealing.
+- **`aws-gate-exec`** can be assumed only by the gate, and only with a token id as the session
+  name, so every session can be traced to a token and revoked.
 
 ## Using a token
 
@@ -137,9 +143,10 @@ aws-gate-admin revoke gk_xxxx
 
 ## Security model and limits
 
-AWS IAM enforces every token: a session can do only what both the token's policy and the
-ceiling allow, minus guardrails no token can override (all of IAM and STS, and the gate's own
-resources, among others). Revoking a token stops it at the gate and denies its sessions in IAM.
+A token can do only what both its own policy and the ceiling allow. The guardrails then deny
+a fixed set of actions to every token, including all of IAM and STS and anything touching the
+gate's own resources. Revoking a token stops it at the gate and blocks any credentials it was
+vended.
 
 See **[docs/security.md](docs/security.md)** for each protective layer and the limits to know
 before issuing broad tokens.
@@ -152,7 +159,7 @@ before issuing broad tokens.
 
 ## Deploying
 
-The gate is deployed per AWS account with Terraform and `make`. See
+Each AWS account gets its own gate, deployed with Terraform and `make`. See
 **[docs/deploy.md](docs/deploy.md)** for prerequisites, the Function URL check and the steps.
 
 > [!NOTE]

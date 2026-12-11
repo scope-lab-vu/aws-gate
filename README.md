@@ -80,9 +80,11 @@ The installer finds your local agents; add `--agent claude-code codex --global` 
 To install by hand, copy `skills/aws-gate` into `~/.claude/skills/` (or another agent's
 skills folder).
 
-The skill runs only `aws-gate --version` without asking. Every AWS command goes through
-your agent's approval prompt, and the skill asks before any call that changes something.
-It never handles your token: `aws-gate setup` stays your step.
+The skill can install the client, set it up and debug token or gate errors with you. It
+keeps the token's secret out of the chat where it can: setup reads it from your clipboard
+or a file, and debugging shows only the token id. Without asking it runs only checks
+(`aws-gate --version`, the saved URL and token id); AWS commands go through your agent's
+approval prompt, and it confirms changes you didn't ask for by name.
 
 ## Issuing tokens
 

@@ -95,7 +95,10 @@ case "${SHELL:-}" in
 esac
 line="export PATH=\"$PREFIX:\$PATH\""
 
-if grep -Fqs "$PREFIX" "$rc"; then
+# The rc file may spell the folder as $HOME/... or ~/... rather than expanded.
+home_form=$(printf '%s' "$PREFIX" | sed "s|^$HOME|\$HOME|")
+tilde_form=$(printf '%s' "$PREFIX" | sed "s|^$HOME|~|")
+if grep -Fqs -e "$PREFIX" -e "$home_form" -e "$tilde_form" "$rc"; then
   echo "aws-gate-install: $rc already adds $PREFIX to PATH; open a new terminal, or run: . $rc"
   exit 0
 fi

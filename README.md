@@ -34,7 +34,7 @@ included. Revoking a token cuts off both its proxy access and any credentials it
 
 ## Contents
 
-- [Using a token](#using-a-token) ([with AI agents](#use-with-ai-agents))
+- [Using a token](#using-a-token)
 - [Issuing tokens](#issuing-tokens)
 - [Architecture](#architecture)
 - [Security model and limits](#security-model-and-limits)

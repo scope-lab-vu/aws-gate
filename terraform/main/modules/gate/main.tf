@@ -40,6 +40,26 @@ resource "aws_ecr_repository" "this" {
   }
 }
 
+# Keeps the 3 newest images: the deployed one plus two rollbacks. `make image` pushes
+# right before `make tf-apply`, so the deployed image is always among the newest.
+# Builds use --provenance=false, so there are no untagged child manifests for the
+# rule to expire from under a tagged image.
+resource "aws_ecr_lifecycle_policy" "this" {
+  repository = aws_ecr_repository.this.name
+  policy = jsonencode({
+    rules = [{
+      rulePriority = 1
+      description  = "Keep the 3 newest images"
+      selection = {
+        tagStatus   = "any"
+        countType   = "imageCountMoreThan"
+        countNumber = 3
+      }
+      action = { type = "expire" }
+    }]
+  })
+}
+
 # ---------------------------------------------------------------------------
 # Function roles. The gate reads tokens, assumes exec and invokes the runner.
 # The runner runs untrusted argv, so it can only write its own log group.

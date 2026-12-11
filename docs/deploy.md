@@ -47,6 +47,8 @@ All targets take `PREFIX=` and `REGION=` (defaults `aws-gate`, `us-east-1`).
 > [!TIP]
 > To ship new code, commit it, then run `make image && make tf-apply`. Commits that change only
 > Terraform or docs keep the same image tag and cause no Lambda update.
+> The image repository keeps the 3 newest images, so the previous two stay available for a
+> rollback.
 
 > [!WARNING]
 > Terraform never manages the `aws-gate-revocations` inline policy, so applies never undo a

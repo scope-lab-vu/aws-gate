@@ -35,8 +35,8 @@ gitignored `policies/`. If unsure whether something is sensitive, leave it out a
   admin) and `admin.py` (`aws-gate-admin`: create, list, show, revoke, revoke-all, and the
   revocation deny-list rebuild).
 - [src/aws_gate_lambda/](src/aws_gate_lambda/): `app.py` (gate handler, `/cli` and `/vend`),
-  `session.py` (token checks and the exec-role assume), `cli.py` (`/cli`: hands the command to the runner),
-  `vend.py`, and `runner.py` (the runner Lambda: a locked-down AWS CLI v1).
+  `session.py` (token checks and the exec-role assume), `cli.py` (`/cli`: hands the command
+  to the runner), `vend.py`, and `runner.py` (the runner Lambda: a locked-down AWS CLI v1).
 - [cmd/aws-gate/](cmd/aws-gate/): the Go client, one `main.go`, no third-party dependencies.
 - [terraform/bootstrap/](terraform/bootstrap/): state bucket.
   [terraform/main/](terraform/main/): `data` module (tokens table, log groups) and `gate`

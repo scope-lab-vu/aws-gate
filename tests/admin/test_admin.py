@@ -69,18 +69,11 @@ def test_create_token_defaults_to_proxy(run_cli, table, analyzer, policy_file):
     assert item["modes"] == ["proxy"]
 
 
-def test_create_token_on_an_iam_ceiling(run_cli, table, analyzer, policy_file):
+def test_create_token_on_another_ceiling(run_cli, table, analyzer, policy_file):
     analyzer()
-    out, err, code = create(run_cli, policy_file, "--ceiling", "teamx")
+    out, _, code = create(run_cli, policy_file, "--ceiling", "teamx")
     assert code == 0
     assert table.get_item(Key={"token_id": out.split(".")[0]})["Item"]["ceiling"] == "teamx"
-    assert f"/{PREFIX}/teamx/" in err and f":policy/{PREFIX}-ceiling-teamx" in err
-
-
-def test_create_token_without_iam_says_nothing_of_paths(run_cli, table, analyzer, policy_file):
-    analyzer()
-    _, err, code = create(run_cli, policy_file)
-    assert code == 0 and "IAM ceiling" not in err
 
 
 @pytest.mark.parametrize("ceiling", ["nope", "Team/x"])

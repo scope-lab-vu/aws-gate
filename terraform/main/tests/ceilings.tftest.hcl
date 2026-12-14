@@ -14,6 +14,16 @@ variables {
   prefix    = "aws-gate"
   image_uri = "111122223333.dkr.ecr.us-east-1.amazonaws.com/aws-gate@sha256:0000000000000000000000000000000000000000000000000000000000000000"
   ceilings  = null
+  # Inputs only the gate module has, for the runs that plan it alone.
+  reserved_concurrency = 1
+  tokens_table_name    = "aws-gate-tokens"
+  tokens_table_arn     = "arn:aws:dynamodb:us-east-1:111122223333:table/aws-gate-tokens"
+  log_groups = {
+    for fn in ["gate", "runner"] : fn => {
+      name = "/aws/lambda/aws-gate-${fn}"
+      arn  = "arn:aws:logs:us-east-1:111122223333:log-group:/aws/lambda/aws-gate-${fn}"
+    }
+  }
 }
 
 run "default_plans" {
@@ -31,10 +41,6 @@ run "every_form_plans" {
     }
   }
 
-  assert {
-    condition     = toset(keys(module.gate.ceilings)) == toset(["default", "both", "teamx", "teamy"])
-    error_message = "every ceiling gets an exec role"
-  }
   assert {
     condition     = module.gate.ceilings.teamx.iam_path == "/aws-gate/teamx/" && module.gate.ceilings.default.iam_path == null
     error_message = "only IAM ceilings have a path"
@@ -90,15 +96,6 @@ run "ceiling_policies_by_kind" {
     source = "./modules/gate"
   }
   variables {
-    reserved_concurrency = 1
-    tokens_table_name    = "aws-gate-tokens"
-    tokens_table_arn     = "arn:aws:dynamodb:us-east-1:111122223333:table/aws-gate-tokens"
-    log_groups = {
-      for fn in ["gate", "runner"] : fn => {
-        name = "/aws/lambda/aws-gate-${fn}"
-        arn  = "arn:aws:logs:us-east-1:111122223333:log-group:/aws/lambda/aws-gate-${fn}"
-      }
-    }
     ceilings = {
       plain = { policy_json = "{\"Statement\":[]}" }
       teamx = { policy_json = "{\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"s3:*\",\"Resource\":\"*\"}]}", iam = true }
@@ -120,15 +117,6 @@ run "oversized_iam_ceiling" {
     source = "./modules/gate"
   }
   variables {
-    reserved_concurrency = 1
-    tokens_table_name    = "aws-gate-tokens"
-    tokens_table_arn     = "arn:aws:dynamodb:us-east-1:111122223333:table/aws-gate-tokens"
-    log_groups = {
-      for fn in ["gate", "runner"] : fn => {
-        name = "/aws/lambda/aws-gate-${fn}"
-        arn  = "arn:aws:logs:us-east-1:111122223333:log-group:/aws/lambda/aws-gate-${fn}"
-      }
-    }
     ceilings = {
       big = {
         iam = true

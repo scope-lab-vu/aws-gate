@@ -339,10 +339,9 @@ resource "aws_iam_policy" "guardrails" {
 # policy_arns at apply time; exec and its roles share the copy.
 # ---------------------------------------------------------------------------
 locals {
-  iam_ceilings       = { for name, c in var.ceilings : name => c if c.iam }
-  aws_managed        = "arn:aws:iam::aws:policy/*"
-  iam_paths          = { for name in keys(local.iam_ceilings) : name => "/${var.prefix}/${name}/" }
-  ceiling_policy_arn = { for name in keys(local.iam_ceilings) : name => "arn:aws:iam::${local.account}:policy/${var.prefix}-ceiling-${name}" }
+  iam_ceilings = { for name, c in var.ceilings : name => c if c.iam }
+  aws_managed  = "arn:aws:iam::aws:policy/*"
+  iam_paths    = { for name in keys(local.iam_ceilings) : name => "/${var.prefix}/${name}/" }
   # role/..., instance-profile/..., policy/... under the ceiling's path.
   own_iam = {
     for name, path in local.iam_paths : name => [
@@ -385,7 +384,7 @@ locals {
         Effect    = "Deny"
         Action    = ["iam:CreateRole", "iam:PutRolePermissionsBoundary"]
         Resource  = "*"
-        Condition = { StringNotEquals = { "iam:PermissionsBoundary" = local.ceiling_policy_arn[name] } }
+        Condition = { StringNotEquals = { "iam:PermissionsBoundary" = "arn:aws:iam::${local.account}:policy/${var.prefix}-ceiling-${name}" } }
       },
       {
         Sid      = "KeepBoundary"

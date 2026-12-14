@@ -1,9 +1,9 @@
 # Issuing and managing tokens
 
 Issuing needs operator credentials for the account with `dynamodb:PutItem`, `GetItem`,
-`UpdateItem` and `Scan` on the tokens table, `iam:ListRoles`, and
-`iam:ListAttachedRolePolicies`, `iam:PutRolePolicy` and `iam:DeleteRolePolicy` on the exec
-roles, and `access-analyzer:ValidatePolicy`.
+`UpdateItem` and `Scan` on the tokens table, `iam:ListRoles`, and `iam:GetRole`,
+`iam:PutRolePolicy` and `iam:DeleteRolePolicy` on the exec roles, and
+`access-analyzer:ValidatePolicy`.
 
 ```bash
 uv tool install "git+https://github.com/scope-lab-vu/aws-gate.git"
@@ -203,11 +203,11 @@ their own path. Everything else in IAM stays denied, including names starting wi
 > not what its roles can do: a role with `AdministratorAccess` has the full ceiling, and a
 > trust policy naming an outside account keeps that access after the token is revoked. Put
 > on an IAM ceiling only people you would trust with that ceiling directly, and give teams
-> that mustn't reach each other separate IAM ceilings with disjoint resources. CloudTrail
+> that mustn't reach each other separate IAM ceilings (see above on isolation). CloudTrail
 > records every call with the token id as `sourceIdentity`.
 
-**Issuing a token.** `create-token --ceiling teamx` prints the path and the boundary ARN to
-send with the token (also in `terraform output ceilings`).
+**Issuing a token.** Use `create-token --ceiling teamx`, and send the path and boundary ARN
+from `terraform output ceilings` with the token.
 
 **Limits to know:**
 

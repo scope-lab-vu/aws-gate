@@ -44,20 +44,15 @@ def table():
 
 @pytest.fixture(autouse=True)
 def iam():
-    """Exec roles as Terraform makes them: "default" with the shared guardrails, "teamx" an IAM
-    ceiling holding only its own policy. Plus roles rebuild must leave alone."""
+    """Exec roles for two ceilings, plus roles rebuild must leave alone."""
     client = boto3.client("iam")
-
-    def role(name, *policies, path="/"):
+    for name, path in (
+        (f"{PREFIX}-exec-default", "/"),
+        (f"{PREFIX}-exec-teamx", "/"),
+        ("unrelated", "/"),
+        (f"{PREFIX}-exec-pathed", f"/{PREFIX}/teamx/"),
+    ):
         client.create_role(RoleName=name, Path=path, AssumeRolePolicyDocument="{}")
-        for policy in policies:
-            arn = client.create_policy(PolicyName=policy, PolicyDocument=json.dumps(POLICY))
-            client.attach_role_policy(RoleName=name, PolicyArn=arn["Policy"]["Arn"])
-
-    role(f"{PREFIX}-exec-default", f"{PREFIX}-guardrails", f"{PREFIX}-policy-default")
-    role(f"{PREFIX}-exec-teamx", f"{PREFIX}-ceiling-teamx")
-    role("unrelated")
-    role(f"{PREFIX}-exec-pathed", path=f"/{PREFIX}/teamx/")
     return client
 
 

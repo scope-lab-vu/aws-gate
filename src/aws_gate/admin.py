@@ -204,24 +204,12 @@ def _iso(epoch) -> str:
     return datetime.fromtimestamp(int(epoch), UTC).isoformat()
 
 
-def check_ceiling(iam, prefix: str, ceiling: str) -> str | None:
-    """Fail unless the ceiling's exec role exists; for an IAM ceiling (the only kind with a
-    <prefix>-ceiling-<name> policy, its boundary), return what to tell the holder."""
-    role = f"{prefix}-exec-{ceiling}"
+def check_ceiling(iam, prefix: str, ceiling: str) -> None:
+    """Fail unless the ceiling's exec role exists."""
     try:
-        attached = iam.list_attached_role_policies(RoleName=role)["AttachedPolicies"]
+        iam.get_role(RoleName=f"{prefix}-exec-{ceiling}")
     except iam.exceptions.NoSuchEntityException as e:
-        raise AdminError(
-            f"no ceiling {ceiling} (no role {role}); see `terraform output ceilings`"
-        ) from e
-    arns = {p["PolicyName"]: p["PolicyArn"] for p in attached}
-    boundary = arns.get(f"{prefix}-ceiling-{ceiling}")
-    if not boundary:
-        return None
-    return (
-        f"IAM ceiling: the holder creates roles, instance profiles and policies under path "
-        f"/{prefix}/{ceiling}/, each role with permissions boundary {boundary}"
-    )
+        raise AdminError(f"no ceiling {ceiling}; see `terraform output ceilings`") from e
 
 
 def cmd_create_token(args, table, now):
@@ -234,9 +222,7 @@ def cmd_create_token(args, table, now):
             f"vend needs at least {MIN_VEND_SECONDS} s left on the token; use a later --expires"
         )
     policy = load_policy(args.policy, analyzer_client(args.region))
-    iam_note = check_ceiling(
-        boto3.client("iam", region_name=args.region), args.prefix, args.ceiling
-    )
+    check_ceiling(boto3.client("iam", region_name=args.region), args.prefix, args.ceiling)
     token_id, token, secret_hash = tokens.generate()
     table.put_item(
         Item={
@@ -258,8 +244,6 @@ def cmd_create_token(args, table, now):
         f"expires {_iso(expires_at)}",
         file=sys.stderr,
     )
-    if iam_note:
-        print(iam_note, file=sys.stderr)
     print(token)
 
 

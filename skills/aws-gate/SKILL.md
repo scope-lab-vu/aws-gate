@@ -115,7 +115,7 @@ every role carries the boundary (`--permissions-boundary <arn>`, Terraform
 `permissions_boundary`, CloudFormation `PermissionsBoundary`; CloudFormation stack names start
 with the prefix). CDK needs `CliCredentialsStackSynthesizer` plus
 `PermissionsBoundary.of(app).apply(...)`. An explicit deny on an IAM call usually means a
-missing prefix or boundary; without a prefix from the issuer, IAM isn't available (reads included).
+missing prefix or boundary; without a prefix from the issuer, IAM isn't available at all.
 
 ## Debugging
 

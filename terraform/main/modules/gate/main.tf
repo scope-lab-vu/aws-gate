@@ -253,20 +253,16 @@ moved {
 
 # ---------------------------------------------------------------------------
 # Guardrails: the backstop. Explicit denies on control-plane services and on
-# the gate's own resources (ARN layouts differ per service). The function and
-# repository ARNs are built from their names, not taken from the resources, so
-# the boundary (which holds these statements) depends on nothing the
-# compromise response destroys: IAM won't delete it while token roles use it,
-# and that failure must not stop the rest of the destroy. Table
-# write would un-revoke a token; ECR push or function code updates would run
-# code as the gate role, which is the full ceiling.
+# the gate's own resources. Table write would un-revoke a token; ECR push or
+# function code updates would run code as the gate role, which is the full
+# ceiling. Function and repository ARNs are built from names, so the boundary
+# (which holds these statements, and which IAM won't delete while token roles
+# use it) doesn't block the rest of a destroy.
 #
-# IAM is denied except service-linked roles (AWS fixes their permissions)
-# and, when token_iam_prefix is set, roles, instance profiles and managed
-# policies whose names start with it, at path /. A role there must carry the boundary policy
-# before any change to its permissions or trust, and can't lose it. IAM's
-# iam:PermissionsBoundary key covers those role actions but not PassRole or
-# instance profile and managed policy writes, which the name scope covers.
+# IAM is denied except creating service-linked roles and, with
+# token_iam_prefix, roles, instance profiles and policies named with it at
+# path /. iam:PermissionsBoundary guards every role permission or trust
+# change; PassRole, instance profiles and policies are guarded by the name.
 # ---------------------------------------------------------------------------
 locals {
   account      = data.aws_caller_identity.current.account_id

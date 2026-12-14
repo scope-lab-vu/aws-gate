@@ -174,55 +174,35 @@ token_iam_prefix = "gated-"
 ```
 
 Tokens may then manage roles, instance profiles and managed policies whose names start with
-the prefix, at path `/`, read them, and pass those roles to services. Every such role must carry the
-permissions boundary `<prefix>-boundary` (`aws-gate-boundary` by default), or AWS refuses to
-create it or change its permissions or trust, and it can't be removed. The boundary is
-generated from the ceiling and the guardrails, so a role a token makes can do no more than a
-token could, even with `AdministratorAccess` attached. Everything else in IAM stays denied:
-other roles, users, access keys, identity providers, and the gate's own roles and policies.
+the prefix, at path `/`, and pass those roles to services. Every such role must carry the
+permissions boundary `<prefix>-boundary` (`aws-gate-boundary` by default): AWS refuses to
+create the role or change its permissions or trust without it, and it can't be removed. The
+boundary holds the ceiling and the guardrails, so a role a token makes can do no more than a
+token, even with `AdministratorAccess` attached. The rest of IAM stays denied.
 
 > [!CAUTION]
 > **A token that can create, attach and pass roles under the prefix can act with the whole
-> ceiling, and keep it after revocation.** Its own policy limits which names it touches, not
-> what the roles it makes can do: a role with `AdministratorAccess` under the boundary has
-> the full ceiling, a workload running as it can manage every prefixed role, and a trust
-> policy naming an outside principal (even `"AWS": "*"`) keeps that access after the token is
-> revoked. Grant IAM under the prefix only to people you would trust with the ceiling
-> directly, and review existing tokens before turning it on: any token whose policy allows
-> `iam:*` or `"Action": "*"` gets IAM under the prefix at the next apply. After revoking such a
-> token, delete what it created: CloudTrail records each call with the token id as
+> ceiling, and keep it after revocation.** Its policy limits which names it touches, not what
+> its roles can do: a role with `AdministratorAccess` has the full ceiling, a workload running
+> as it can manage every prefixed role, and a trust policy naming an outside principal keeps
+> that access after the token is revoked. Grant IAM under the prefix only to people you would
+> trust with the ceiling directly. Before turning it on, review existing tokens: any whose
+> policy allows `iam:*` or `"Action": "*"` gets it at the next apply. After revoking such a
+> token, delete what it created; CloudTrail records each call with the token id as
 > `sourceIdentity`.
 
-**Choosing the prefix.** Pick one that no existing role, policy, instance profile or path
-starts with, in any letter case (`aws iam list-roles`, `aws iam list-policies --scope Local`,
-`aws iam list-instance-profiles`): a token could pass any existing role under it, and
-rewrite any policy under it wherever it's attached. Terraform refuses prefixes that overlap
-`aws`, `service-role` or the gate's own names, and ceiling policies under the prefix. Avoid
-prefixes that overlap `cdk-` or `OrganizationAccountAccessRole` too: both name roles with
-`AdministratorAccess`. If you already have
-roles under the prefix, add the boundary to each once
-(`aws iam put-role-permissions-boundary`) or recreate them.
+**Choosing the prefix.** Pick one that no existing role, policy or instance profile name
+starts with, in any letter case (`aws iam list-roles`, `list-policies --scope Local`,
+`list-instance-profiles`): a token could pass any existing role under it and rewrite any
+policy under it. Avoid overlapping `cdk-` and `OrganizationAccountAccessRole`, which name
+roles with `AdministratorAccess`. Terraform refuses prefixes that overlap `aws` or the gate's
+own names, and ceiling policies under the prefix. Existing roles under the prefix need the
+boundary added once (`aws iam put-role-permissions-boundary`).
 
-**Issuing a token.** Send the prefix and the boundary ARN with the token
-(`make tf-init`, then `terraform -chdir=terraform/main output -raw token_iam_boundary_arn`). A policy for one team,
-whose roles start with `gated-teamx-`:
-
-```json
-{
-  "Version": "2012-10-17",
-  "Statement": [
-    {
-      "Effect": "Allow",
-      "Action": "iam:*",
-      "Resource": [
-        "arn:aws:iam::111122223333:role/gated-teamx-*",
-        "arn:aws:iam::111122223333:instance-profile/gated-teamx-*",
-        "arn:aws:iam::111122223333:policy/gated-teamx-*"
-      ]
-    }
-  ]
-}
-```
+**Issuing a token.** Send the prefix and the boundary ARN
+(`terraform -chdir=terraform/main output -raw token_iam_boundary_arn`, after `make tf-init`)
+with the token. Its policy narrows the names, for example `"Action": "iam:*"` on
+`role/gated-teamx-*`, `instance-profile/gated-teamx-*` and `policy/gated-teamx-*`.
 
 **Limits to know:**
 

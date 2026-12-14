@@ -31,8 +31,8 @@ gitignored `terraform/main/terraform.tfvars`.
 - The runner runs untrusted command lines and holds no permissions beyond its own logs.
 - Never log tokens, credentials, command arguments or output.
 - With `token_iam_prefix`, tokens change IAM only under the prefix at path `/`, and a role
-  there can't change without the boundary, which holds every guardrail. IAM under the prefix
-  equals the whole ceiling, so it is documented as such, never as a narrow grant.
+  there can't change without the boundary, which holds every guardrail. Never describe IAM
+  under the prefix as a narrow grant: it reaches the whole ceiling.
 
 ## Checks
 

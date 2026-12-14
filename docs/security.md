@@ -6,7 +6,7 @@
 |---|---|
 | Token policy (session policy) | What this token may do, enforced by IAM |
 | `aws-gate-ceiling` | The most any token can get, plus token IAM if turned on ([changing it](admin.md#changing-the-ceiling)) |
-| `aws-gate-guardrails` | Explicit denies no token can override: IAM (except creating service-linked roles and, if turned on, roles, instance profiles and policies under the token IAM prefix, where role changes need the boundary), `sts:*`, `organizations:*`, `account:*`, `cloudtrail:*`, `config:*`, `guardduty:*`, `securityhub:*`, `sso:*`, `sso-directory:*`, `identitystore:*`, `ram:*`; disabling or scheduling deletion of KMS keys; and everything on the gate's own resources (table, functions, image repo, logs, state) |
+| `aws-gate-guardrails` | Explicit denies no token can override: IAM (except creating service-linked roles and, if turned on, the token IAM prefix), `sts:*`, `organizations:*`, `account:*`, `cloudtrail:*`, `config:*`, `guardduty:*`, `securityhub:*`, `sso:*`, `sso-directory:*`, `identitystore:*`, `ram:*`; disabling or scheduling deletion of KMS keys; and everything on the gate's own resources (table, functions, image repo, logs, state) |
 | `aws-gate-token-iam` | Only with a token IAM prefix: lets tokens manage IAM roles, instance profiles and policies under the prefix, beyond the ceiling |
 | `aws-gate-boundary` | Only with a token IAM prefix: the permissions boundary every role a token makes must carry, generated from the ceiling and the guardrails, so such a role can do no more than a token ([details](admin.md#letting-tokens-manage-iam-roles)) |
 | `aws-gate-revocations` | Per-session denies for revoked tokens |
@@ -22,9 +22,9 @@
   functions and the image repository while keeping the tokens table and the log groups, then
   `make tf-bootstrap-ecr image tf-apply`. Revoked tokens stay revoked; reissue any token you believe was exposed. The gate
   URL changes, so send the new one to token holders. With a token IAM prefix, the destroy
-  replaces everything else but reports an error deleting `aws-gate-boundary` while roles
-  still use it; that is expected, and the next `tf-apply` updates it. Roles tokens made are not replaced: review and delete
-  them (CloudTrail shows which token made each).
+  can't delete `aws-gate-boundary` while roles use it (expected; the next `tf-apply` updates
+  it), and roles tokens made stay: review and delete them (CloudTrail shows which token made
+  each).
 - **Session policies don't restrict resource-based policies** (such as bucket policies) that
   name the session's ARN directly as principal.
 - **Vended credentials last 30–60 minutes** (AWS caps role chaining at one hour). SDKs and

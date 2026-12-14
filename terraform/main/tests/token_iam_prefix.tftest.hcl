@@ -38,8 +38,8 @@ run "off" {
   command = plan
 }
 
-# IAM's * matches across /: these would reach AWS's own paths or the gate's roles.
-run "rejects_aws_paths" {
+# These would reach roles AWS or the gate name at path /.
+run "rejects_aws_names" {
   command = plan
   variables {
     token_iam_prefix = "aw"
@@ -51,14 +51,6 @@ run "rejects_aws_any_case" {
   command = plan
   variables {
     token_iam_prefix = "AWSx"
-  }
-  expect_failures = [var.token_iam_prefix]
-}
-
-run "rejects_service_role_path" {
-  command = plan
-  variables {
-    token_iam_prefix = "service"
   }
   expect_failures = [var.token_iam_prefix]
 }
@@ -85,14 +77,6 @@ run "rejects_paths" {
   command = plan
   variables {
     token_iam_prefix = "a/b"
-  }
-  expect_failures = [var.token_iam_prefix]
-}
-
-run "rejects_wildcard" {
-  command = plan
-  variables {
-    token_iam_prefix = "x*"
   }
   expect_failures = [var.token_iam_prefix]
 }

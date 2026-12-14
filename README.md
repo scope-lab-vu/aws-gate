@@ -185,8 +185,7 @@ Each function has its own IAM role, which keeps powers apart:
 A token can do only what both its own policy and the ceiling allow. The guardrails then deny
 a fixed set of actions to every token, including all of IAM except creating service-linked
 roles, all of STS and anything touching the gate's own resources. An operator can let tokens
-manage IAM roles under a name prefix, beyond the ceiling,
-each capped by a permissions boundary
+manage IAM roles under a name prefix, each capped by a permissions boundary
 ([details](docs/admin.md#letting-tokens-manage-iam-roles)). Revoking a token stops it at the
 gate and blocks any credentials it was vended.
 

@@ -65,14 +65,14 @@ variable "token_iam_prefix" {
     error_message = "token_iam_prefix must be 2-32 IAM name characters (letters, digits, +=,.@_-), without / or wildcards."
   }
 
-  # IAM's * matches across /, so a prefix that is a prefix of an AWS path (aws-service-role/,
-  # aws-reserved/, service-role/) or of the gate's own names would reach those roles.
+  # The guardrails deny pathed roles, but AWS and the gate also name roles at path / (e.g.
+  # AWSControlTowerExecution, <prefix>-exec).
   validation {
     condition = var.token_iam_prefix == null || alltrue([
-      for reserved in ["aws", "service-role", "${var.prefix}-"] :
+      for reserved in ["aws", "${var.prefix}-"] :
       !startswith(lower(var.token_iam_prefix), lower(reserved)) && !startswith(lower(reserved), lower(var.token_iam_prefix))
     ])
-    error_message = "token_iam_prefix must not overlap \"aws\", \"service-role\" or the gate's own \"<prefix>-\" names (case-insensitive)."
+    error_message = "token_iam_prefix must not overlap \"aws\" or the gate's own \"<prefix>-\" names (case-insensitive)."
   }
 
   # A ceiling policy under the prefix would let tokens rewrite their own ceiling.

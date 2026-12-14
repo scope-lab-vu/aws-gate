@@ -139,32 +139,34 @@ def test_scoped_token_via_go_client(aws, issue):
         assert "UnauthorizedOperation" in denied.stderr, denied.stderr
 
 
-def ok(token, *args):
+def run_cli(token, *args, **options):
+    """``/cli`` with keyword options as ``--kebab-case value`` pairs."""
+    for name, value in options.items():
+        args += (f"--{name.replace('_', '-')}", value)
     status, body = cli(token, *args)
-    assert status == 200 and body["exit_code"] == 0, (args, body)
+    assert status == 200, (args, body)
+    return args, body
 
 
-def denied(token, *args):
-    status, body = cli(token, *args)
-    assert status == 200 and body["exit_code"] != 0, (args, body)
-    assert "explicit deny" in body["stderr"], (args, body["stderr"])
+def ok(token, *args, **options):
+    args, body = run_cli(token, *args, **options)
+    assert body["exit_code"] == 0, (args, body)
 
 
-def test_allow_all_token_stays_inside_ceiling_and_guardrails(aws, issue):
+def denied(token, *args, **options):
+    args, body = run_cli(token, *args, **options)
+    assert body["exit_code"] != 0 and "explicit deny" in body["stderr"], (args, body)
+
+
+def test_allow_all_token_stays_inside_ceiling_and_guardrails(issue):
     """Works with any ceiling, including PowerUserAccess: IAM outside the token IAM prefix
     and all of STS are always out of reach."""
-    session, _ = aws
     token = issue(policy({"Effect": "Allow", "Action": "*", "Resource": "*"}))
-    user = "aws-gate-e2e-denied"
-    try:
-        denied(token, "iam", "create-user", "--user-name", user)
-        denied(token, "iam", "list-roles")  # account-level IAM (resource *)
-        denied(token, "sts", "assume-role", "--role-arn", "arn:aws:iam::123456789012:role/x",
-               "--role-session-name", "e2e-check")  # fmt: skip
-    finally:  # should the deny ever regress
-        iam = session.client("iam")
-        with contextlib.suppress(iam.exceptions.NoSuchEntityException):
-            iam.delete_user(UserName=user)
+    # A user that doesn't exist: a regressed deny fails the test without creating anything.
+    denied(token, "iam", "delete-user", user_name="aws-gate-e2e-none")
+    denied(token, "iam", "list-roles")  # account-level IAM (resource *)
+    other_role = "arn:aws:iam::123456789012:role/x"
+    denied(token, "sts", "assume-role", role_arn=other_role, role_session_name="e2e-check")
 
 
 def test_guardrails_deny_own_resources(issue):
@@ -206,34 +208,36 @@ def test_token_iam_prefix(aws, issue):
     token = issue(policy({"Effect": "Allow", "Action": "*", "Resource": "*"}))
     run = f"{TOKEN_IAM_PREFIX}e2e-{token[3:15]}"  # unique per run
     role, unbounded, profile, outside = f"{run}-role", f"{run}-unbounded", f"{run}-ip", f"x{run}"
-    create = ["iam", "create-role", "--assume-role-policy-document", trust, "--role-name"]
-    bounded = ["--permissions-boundary", boundary]
+    admin_policy = "arn:aws:iam::aws:policy/AdministratorAccess"
+
+    def can(operation, **options):
+        ok(token, "iam", operation, **options)
+
+    def cannot(operation, **options):
+        denied(token, "iam", operation, **options)
+
+    new_role = {"assume_role_policy_document": trust}
+    bounded = new_role | {"permissions_boundary": boundary}
     try:
-        denied(token, *create, role)  # no boundary
-        denied(token, *create, outside, *bounded)  # outside the prefix
-        denied(token, *create, outside, *bounded, "--path", f"/{run}/")  # prefix as a path
-        ok(token, *create, role, *bounded)
-        ok(token, "iam", "attach-role-policy", "--role-name", role, "--policy-arn",
-           "arn:aws:iam::aws:policy/AdministratorAccess")  # fmt: skip
-        denied(token, "iam", "delete-role-permissions-boundary", "--role-name", role)
-        denied(token, "iam", "put-role-permissions-boundary", "--role-name", role,
-               "--permissions-boundary", "arn:aws:iam::aws:policy/AdministratorAccess")  # fmt: skip
+        cannot("create-role", role_name=role, **new_role)  # no boundary
+        cannot("create-role", role_name=outside, **bounded)  # outside the prefix
+        cannot("create-role", role_name=outside, path=f"/{run}/", **bounded)  # prefix as path
+        can("create-role", role_name=role, **bounded)
+        can("attach-role-policy", role_name=role, policy_arn=admin_policy)
+        cannot("delete-role-permissions-boundary", role_name=role)
+        cannot("put-role-permissions-boundary", role_name=role, permissions_boundary=admin_policy)
 
         # A prefixed role made outside the gate, without the boundary, stays untouchable.
         iam.create_role(RoleName=unbounded, AssumeRolePolicyDocument=trust)
-        denied(token, "iam", "update-assume-role-policy", "--role-name", unbounded,
-               "--policy-document", trust)  # fmt: skip
+        cannot("update-assume-role-policy", role_name=unbounded, policy_document=trust)
         # The gate's own IAM stays out of reach.
-        denied(token, "iam", "put-role-policy", "--role-name", exec_role, "--policy-name", "x",
-               "--policy-document", permissions)  # fmt: skip
+        cannot("put-role-policy", role_name=exec_role, policy_name="x", policy_document=permissions)
         for name in ("guardrails", "boundary"):
             gate_policy = f"{arn}:policy/{PREFIX}-{name}"
-            denied(token, "iam", "create-policy-version", "--policy-arn", gate_policy,
-                   "--policy-document", permissions)  # fmt: skip
+            cannot("create-policy-version", policy_arn=gate_policy, policy_document=permissions)
         # PassRole scope: an outside role can't go into a prefixed instance profile.
-        ok(token, "iam", "create-instance-profile", "--instance-profile-name", profile)
-        denied(token, "iam", "add-role-to-instance-profile", "--instance-profile-name", profile,
-               "--role-name", exec_role)  # fmt: skip
+        can("create-instance-profile", instance_profile_name=profile)
+        cannot("add-role-to-instance-profile", instance_profile_name=profile, role_name=exec_role)
 
         # The boundary caps the role at the exec role: once AdministratorAccess has
         # propagated, it may do what exec may (here, the ceiling) and nothing exec may not.

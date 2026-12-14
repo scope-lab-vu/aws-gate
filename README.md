@@ -98,13 +98,16 @@ aws-gate-admin revoke gk_xxxx
 
 ## Architecture
 
-The gate is a Lambda function in the AWS account, reached over HTTPS. Behind it sit three
+The gate is a Lambda function in the AWS account, reached over HTTPS. Behind it sit these
 IAM pieces:
 
 - **`aws-gate-exec`**, the role every token's requests run as. Its permissions are the
-  **ceiling**: the most any token can get.
+  **ceiling**: the most any token can get (plus token IAM, below, if turned on).
 - **Guardrails**, explicit denies on that role that no token can override.
 - **Revocations**, a deny list on that role that `aws-gate-admin` keeps up to date.
+- Optionally, **token IAM**: an allow on that role for IAM roles, instance profiles and
+  policies under a name prefix, and a **boundary** that caps every role a token creates
+  there at the ceiling.
 
 ```mermaid
 flowchart RL
@@ -117,6 +120,7 @@ flowchart RL
             ceiling["aws-gate-ceiling<br/>(max any token can get)"]
             guard["aws-gate-guardrails<br/>(explicit denies)"]
             revs["aws-gate-revocations<br/>(inline deny, admin-managed)"]
+            tokeniam["aws-gate-token-iam<br/>(optional: IAM under a name prefix)"]
         end
         ddb[("DynamoDB<br/>aws-gate-tokens")]
         runner["Lambda: aws-gate-runner<br/>(logs-only role, locked-down AWS CLI)"]
@@ -147,7 +151,7 @@ flowchart RL
     class cli,awscli,admincli client
     class url,runner lambda
     class ddb data
-    class sts,ceiling,guard,revs iam
+    class sts,ceiling,guard,revs,tokeniam iam
     class services svc
     style laptop fill:#1f6feb22,stroke:#1f6feb
     style admin fill:#1f6feb22,stroke:#1f6feb
@@ -179,9 +183,12 @@ Each function has its own IAM role, which keeps powers apart:
 ## Security model and limits
 
 A token can do only what both its own policy and the ceiling allow. The guardrails then deny
-a fixed set of actions to every token, including all of IAM and STS and anything touching the
-gate's own resources. Revoking a token stops it at the gate and blocks any credentials it was
-vended.
+a fixed set of actions to every token, including all of IAM except creating service-linked
+roles, all of STS and anything touching the gate's own resources. An operator can let tokens
+manage IAM roles under a name prefix, beyond the ceiling,
+each capped by a permissions boundary
+([details](docs/admin.md#letting-tokens-manage-iam-roles)). Revoking a token stops it at the
+gate and blocks any credentials it was vended.
 
 See **[docs/security.md](docs/security.md)** for each protective layer and the limits to know
 before issuing broad tokens.

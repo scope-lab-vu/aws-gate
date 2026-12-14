@@ -32,7 +32,8 @@ variable "tokens_table_arn" {
 variable "ceiling_policy_statements" {
   description = <<-EOT
     IAM policy statements for the <prefix>-ceiling policy on the exec role: the
-    upper bound of every token, which each token's session policy narrows.
+    upper bound of every token (plus IAM under token_iam_prefix, when set),
+    which each token's session policy narrows.
     The default is exactly ec2:StartInstances, ec2:StopInstances and
     ec2:RebootInstances on instance/*, plus ec2:DescribeInstances on *.
     The ceiling is the security boundary. It must not grant any action that
@@ -83,4 +84,10 @@ variable "ceiling_policy_arns" {
     condition     = alltrue([for arn in var.ceiling_policy_arns : can(regex("^arn:aws[a-z-]*:iam::(aws|[0-9]{12}):policy/", arn))])
     error_message = "ceiling_policy_arns must be IAM managed policy ARNs."
   }
+}
+
+variable "token_iam_prefix" {
+  description = "Name prefix of the roles, instance profiles and managed policies tokens may manage, under the boundary policy. null denies all IAM except creating service-linked roles. Validated in the root module."
+  type        = string
+  default     = null
 }

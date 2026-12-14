@@ -18,6 +18,7 @@ module "gate" {
   reserved_concurrency      = var.reserved_concurrency
   ceiling_policy_statements = var.ceiling_policy_statements
   ceiling_policy_arns       = var.ceiling_policy_arns
+  token_iam_prefix          = var.token_iam_prefix
 
   tokens_table_name = module.data.tokens_table_name
   tokens_table_arn  = module.data.tokens_table_arn

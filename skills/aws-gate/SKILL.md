@@ -107,6 +107,16 @@ aws configure set region <the gate's region> --profile gate
 Vend works only for tokens issued with vend mode; `GateForbiddenMode` means this one
 wasn't.
 
+## Creating IAM roles
+
+Only on gates that allow it; the issuer gives the user a name prefix and a boundary ARN.
+Every role, instance profile and managed policy name starts with the prefix, at path `/`, and
+every role carries the boundary (`--permissions-boundary <arn>`, Terraform
+`permissions_boundary`, CloudFormation `PermissionsBoundary`; CloudFormation stack names start
+with the prefix). CDK needs `CliCredentialsStackSynthesizer` plus
+`PermissionsBoundary.of(app).apply(...)`. An explicit deny on an IAM call usually means a
+missing prefix or boundary; without a prefix from the issuer, IAM isn't available (reads included).
+
 ## Debugging
 
 Work through what you can check yourself before sending the user to the token's issuer.

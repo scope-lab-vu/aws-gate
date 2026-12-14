@@ -145,6 +145,29 @@ connection a long-running tool already has open), and vend refuses once less tha
 remain on the token, so credentials stop refreshing then. The AWS CLI runs `aws-gate vend` for every
 command, so each command is a new session in the account's audit log.
 
+## Creating IAM roles
+
+Some gates let tokens create IAM roles for their workloads (a Lambda function's role, an ECS
+task role, an instance profile). Ask the issuer whether yours does; if so, they give you a
+**name prefix** and a **boundary ARN**. Then:
+
+- Start every role, instance profile and managed policy name with the prefix, and leave the
+  path at `/`.
+- Give every role the boundary: `--permissions-boundary <arn>` on `aws iam create-role`,
+  `permissions_boundary` in Terraform, `PermissionsBoundary` in CloudFormation.
+- CloudFormation names roles after the stack, so start the stack name with the prefix. CDK
+  works only with `CliCredentialsStackSynthesizer` (its default synthesizer assumes bootstrap
+  roles, which tokens can't) and `PermissionsBoundary.of(app).apply(...)`.
+
+```bash
+aws-gate iam create-role --role-name gated-teamx-worker \
+  --permissions-boundary arn:aws:iam::111122223333:policy/aws-gate-boundary \
+  --assume-role-policy-document '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"lambda.amazonaws.com"},"Action":"sts:AssumeRole"}]}'
+```
+
+An explicit deny on an IAM call usually means a missing prefix or boundary. The boundary caps
+what the role can do at what the gate allows any token, whatever policies you attach.
+
 ## What errors mean
 
 | Error | Meaning |

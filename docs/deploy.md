@@ -42,6 +42,9 @@ make client
 make e2e E2E_INSTANCE_ID=<instance> [E2E_OTHER_INSTANCE_ID=<another instance>]
 ```
 
+With `token_iam_prefix` set, `make e2e` also creates and deletes test roles under the prefix,
+and the operator needs `iam:SimulatePrincipalPolicy`.
+
 All targets take `PREFIX=` and `REGION=` (defaults `aws-gate`, `us-east-1`).
 Every target acts on the account of your current AWS credentials, so to deploy to several
 accounts, switch credentials (for example `AWS_PROFILE`) and run the same steps. `terraform.tfvars`

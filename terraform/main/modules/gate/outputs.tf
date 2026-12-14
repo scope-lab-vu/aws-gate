@@ -22,3 +22,8 @@ output "runner_function_name" {
   description = "Name of the runner Lambda function."
   value       = aws_lambda_function.this["runner"].function_name
 }
+
+output "token_iam_boundary_arn" {
+  description = "Permissions boundary every role under token_iam_prefix must carry (null when off)."
+  value       = one(aws_iam_policy.boundary[*].arn)
+}

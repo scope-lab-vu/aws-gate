@@ -6,7 +6,7 @@
 reserved_concurrency = 5
 log_retention_days   = 90
 
-# The upper bound of every token's permissions; omit to use the module default
+# The upper bound of every token's permissions (plus token IAM below, if set); omit to use the module default
 # (see ceiling_policy_statements in modules/gate/variables.tf). Never grant
 # actions that run code as another principal or return credentials (e.g.
 # ssm:SendCommand, ecr:GetAuthorizationToken) unless token holders may keep
@@ -17,3 +17,8 @@ log_retention_days   = 90
 # docs/admin.md, "Changing the ceiling", for what that blocks and what it can't undo):
 # ceiling_policy_statements = []
 # ceiling_policy_arns       = ["arn:aws:iam::aws:policy/PowerUserAccess"]
+
+# Let tokens manage IAM roles, instance profiles and policies named with this prefix, each
+# role capped by the <prefix>-boundary policy. A token allowed to create and pass these roles
+# can act with the whole ceiling: see docs/admin.md, "Letting tokens manage IAM roles".
+# token_iam_prefix = "gated-"

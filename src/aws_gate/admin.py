@@ -26,6 +26,7 @@ REVOCATION_WINDOW = 3600 + 300  # max session plus clock skew
 # sessions (900 s) can start just before it. Plus clock skew.
 EXPIRY_TAIL = 900 + 300
 MODES = ("proxy", "vend")
+CEILING = re.compile(r"[a-z0-9][a-z0-9-]{0,23}")  # as Terraform validates ceiling names
 _DURATION = re.compile(r"(\d+)([dhm])")
 _UNIT = {"d": 86400, "h": 3600, "m": 60}
 
@@ -65,6 +66,12 @@ def parse_expires(value: str, now: int) -> int:
 def owner_arg(value: str) -> str:
     if not value.strip():
         raise argparse.ArgumentTypeError("must not be empty")
+    return value
+
+
+def ceiling_arg(value: str) -> str:
+    if not CEILING.fullmatch(value):
+        raise argparse.ArgumentTypeError("expected a ceiling name from `terraform output ceilings`")
     return value
 
 
@@ -116,21 +123,37 @@ def scan(table, **kwargs) -> list[dict]:
     return items
 
 
+def exec_roles(iam, prefix: str) -> list[str]:
+    """Names of the exec roles, one per ceiling: <prefix>-exec-<ceiling> at path /."""
+    pages = iam.get_paginator("list_roles").paginate()
+    return [
+        role["RoleName"]
+        for page in pages
+        for role in page["Roles"]
+        if role["Path"] == "/" and role["RoleName"].startswith(f"{prefix}-exec-")
+    ]
+
+
 def rebuild_revocations(table, iam, prefix: str, now: int) -> int:
-    """Rewrite ``<prefix>-revocations`` from the table; return the number of entries."""
-    role = f"{prefix}-exec"
+    """Rewrite ``<prefix>-revocations`` on every exec role from the table; return the number of
+    entries. Every exec session's source identity is its token id (the trust policy requires
+    it, and it can't change), so one document serves every ceiling."""
+    roles = exec_roles(iam, prefix)
+    if not roles:
+        raise AdminError(f"no exec roles named {prefix}-exec-*: wrong --prefix or account?")
     revoked = [
         t
         for t in scan(table, FilterExpression=Attr("revoked_at").gte(now - REVOCATION_WINDOW))
         if int(t["expires_at"]) + EXPIRY_TAIL >= now  # its sessions have all ended
     ]
+    name = f"{prefix}-revocations"
     if not revoked:
-        try:
-            iam.delete_role_policy(RoleName=role, PolicyName=f"{prefix}-revocations")
-        except iam.exceptions.NoSuchEntityException:
-            pass
+        for role in roles:
+            try:
+                iam.delete_role_policy(RoleName=role, PolicyName=name)
+            except iam.exceptions.NoSuchEntityException:
+                pass
         return 0
-    role_id = iam.get_role(RoleName=role)["Role"]["RoleId"]  # changes if the role is replaced
     policy = minify(
         {
             "Version": "2012-10-17",
@@ -141,7 +164,7 @@ def rebuild_revocations(table, iam, prefix: str, now: int) -> int:
                     "Resource": "*",
                     "Condition": {
                         "StringEquals": {
-                            "aws:userid": sorted(f"{role_id}:{t['token_id']}" for t in revoked)
+                            "aws:SourceIdentity": sorted(t["token_id"] for t in revoked)
                         }
                     },
                 }
@@ -153,7 +176,8 @@ def rebuild_revocations(table, iam, prefix: str, now: int) -> int:
             f"{len(revoked)} revocations need {len(policy)} chars, over IAM's "
             f"{MAX_INLINE_POLICY_CHARS}-char inline budget; retry once older entries age out"
         )
-    iam.put_role_policy(RoleName=role, PolicyName=f"{prefix}-revocations", PolicyDocument=policy)
+    for role in roles:
+        iam.put_role_policy(RoleName=role, PolicyName=name, PolicyDocument=policy)
     return len(revoked)
 
 
@@ -180,6 +204,26 @@ def _iso(epoch) -> str:
     return datetime.fromtimestamp(int(epoch), UTC).isoformat()
 
 
+def check_ceiling(iam, prefix: str, ceiling: str) -> str | None:
+    """Fail unless the ceiling's exec role exists; for an IAM ceiling (the only kind with a
+    <prefix>-ceiling-<name> policy, its boundary), return what to tell the holder."""
+    role = f"{prefix}-exec-{ceiling}"
+    try:
+        attached = iam.list_attached_role_policies(RoleName=role)["AttachedPolicies"]
+    except iam.exceptions.NoSuchEntityException as e:
+        raise AdminError(
+            f"no ceiling {ceiling} (no role {role}); see `terraform output ceilings`"
+        ) from e
+    arns = {p["PolicyName"]: p["PolicyArn"] for p in attached}
+    boundary = arns.get(f"{prefix}-ceiling-{ceiling}")
+    if not boundary:
+        return None
+    return (
+        f"IAM ceiling: the holder creates roles, instance profiles and policies under path "
+        f"/{prefix}/{ceiling}/, each role with permissions boundary {boundary}"
+    )
+
+
 def cmd_create_token(args, table, now):
     if not SESSION_SECONDS[0] <= args.session_seconds <= SESSION_SECONDS[1]:
         raise AdminError(f"--session-seconds must be {SESSION_SECONDS[0]}-{SESSION_SECONDS[1]}")
@@ -190,6 +234,9 @@ def cmd_create_token(args, table, now):
             f"vend needs at least {MIN_VEND_SECONDS} s left on the token; use a later --expires"
         )
     policy = load_policy(args.policy, analyzer_client(args.region))
+    iam_note = check_ceiling(
+        boto3.client("iam", region_name=args.region), args.prefix, args.ceiling
+    )
     token_id, token, secret_hash = tokens.generate()
     table.put_item(
         Item={
@@ -197,6 +244,7 @@ def cmd_create_token(args, table, now):
             "owner": args.owner,
             "secret_hash": secret_hash,
             "policy": policy,
+            "ceiling": args.ceiling,
             "modes": modes,
             "session_seconds": args.session_seconds,
             "expires_at": expires_at,
@@ -205,7 +253,13 @@ def cmd_create_token(args, table, now):
         },
         ConditionExpression=Attr("token_id").not_exists(),
     )
-    print(f"created {token_id} for {args.owner}, expires {_iso(expires_at)}", file=sys.stderr)
+    print(
+        f"created {token_id} for {args.owner} on ceiling {args.ceiling}, "
+        f"expires {_iso(expires_at)}",
+        file=sys.stderr,
+    )
+    if iam_note:
+        print(iam_note, file=sys.stderr)
     print(token)
 
 
@@ -216,7 +270,11 @@ def cmd_list(args, table, now):
             "expired" if t["status"] == "active" and int(t["expires_at"]) <= now else t["status"]
         )
         modes = ",".join(t["modes"])
-        print(f"{t['token_id']}  {t['owner']:<20} {modes:<11} {status:<8} {_iso(t['expires_at'])}")
+        ceiling = t.get("ceiling", "default")
+        print(
+            f"{t['token_id']}  {t['owner']:<20} {ceiling:<12} {modes:<11} {status:<8} "
+            f"{_iso(t['expires_at'])}"
+        )
     if not rows:
         print("no tokens", file=sys.stderr)
 
@@ -259,7 +317,7 @@ def _report_rebuild(args, table, now):
             file=sys.stderr,
         )
         raise
-    print(f"{args.prefix}-revocations now denies {n} session(s)", file=sys.stderr)
+    print(f"{args.prefix}-revocations now denies {n} token(s) on every exec role", file=sys.stderr)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -275,6 +333,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--expires",
         required=True,
         help="duration (30d, 12h, 90m) or ISO date (UTC unless it has an offset)",
+    )
+    p.add_argument(
+        "--ceiling",
+        default="default",
+        type=ceiling_arg,
+        help="the ceiling whose exec role the token assumes (default: default)",
     )
     p.add_argument("--modes", default="proxy", help="proxy, vend or proxy,vend (default proxy)")
     p.add_argument("--session-seconds", type=int, default=3600, help="vend session, 1800-3600")

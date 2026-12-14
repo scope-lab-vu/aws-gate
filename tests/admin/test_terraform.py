@@ -46,8 +46,8 @@ def test_terraform_never_owns_the_revocation_policy(needle):
 
 
 def test_terraform_never_denies_with_not_action():
-    """A Deny with NotAction matches every action of every other service, so a guardrail
-    written that way would deny tokens everything. Exempt actions with conditions instead."""
+    """No NotAction anywhere: in a Deny it matches every action of every other service, so a
+    guardrail written that way would deny tokens everything. Exempt actions with conditions."""
     hits = [
         f"{path.relative_to(TERRAFORM)}:{number}: {line.strip()}"
         for path, number, line in code_lines()

@@ -62,7 +62,7 @@ resource "aws_ecr_lifecycle_policy" "this" {
 }
 
 # ---------------------------------------------------------------------------
-# Function roles. The gate reads tokens, assumes exec and invokes the runner.
+# Function roles. The gate reads tokens, assumes the exec roles and invokes the runner.
 # The runner runs untrusted argv, so it can only write its own log group.
 # Each role logs only to its own group, so neither can forge the other's.
 # ---------------------------------------------------------------------------
@@ -94,7 +94,7 @@ locals {
         Sid      = "AssumeExec"
         Effect   = "Allow"
         Action   = ["sts:AssumeRole", "sts:SetSourceIdentity"]
-        Resource = aws_iam_role.exec.arn
+        Resource = [for role in values(aws_iam_role.exec) : role.arn]
       },
       {
         Sid      = "InvokeRunner"
@@ -157,9 +157,9 @@ resource "aws_lambda_function" "this" {
     for_each = each.key == "gate" ? [1] : []
     content {
       variables = {
-        GATE_TABLE           = var.tokens_table_name
-        GATE_EXEC_ROLE_ARN   = aws_iam_role.exec.arn
-        GATE_RUNNER_FUNCTION = "${var.prefix}-runner"
+        GATE_TABLE            = var.tokens_table_name
+        GATE_EXEC_ROLE_PREFIX = "arn:aws:iam::${local.account}:role/${var.prefix}-exec-"
+        GATE_RUNNER_FUNCTION  = "${var.prefix}-runner"
       }
     }
   }
@@ -183,22 +183,28 @@ resource "aws_lambda_function_url" "gate" {
 }
 
 # ---------------------------------------------------------------------------
-# Exec (ceiling) role. Every token session assumes it with the token's policy
-# as an STS session policy. The trust policy admits only the gate role, and
-# only with RoleSessionName and SourceIdentity both set to a token id, so a
-# code path that forgets either fails instead of minting an unrevocable
-# session. Both actions are required to pass SourceIdentity.
+# Exec roles, one per ceiling. Every token session assumes its ceiling's role
+# with the token's policy as an STS session policy. The trust policy admits
+# only the gate role, and only with RoleSessionName and SourceIdentity both
+# set to a token id, so a code path that forgets either fails instead of
+# minting an unrevocable session. Both actions are required to pass
+# SourceIdentity.
 #
-# The admin CLI owns one inline deny policy on this role (the token
+# The admin CLI owns one inline deny policy on each exec role (the token
 # revocation list). Terraform must never own it: policies are attached here
 # only with the non-exclusive attachment resource below, never through role
 # arguments or the exclusive-set resources, which would delete that policy on
 # the next apply and silently un-revoke every token. force_detach_policies
 # lets terraform destroy (the compromise response) remove the unmanaged
 # inline policy instead of failing with DeleteConflict.
+#
+# Exec roles stay at path /, untagged and without a boundary, outside
+# everything a token may manage.
 # ---------------------------------------------------------------------------
 resource "aws_iam_role" "exec" {
-  name                  = "${var.prefix}-exec"
+  for_each = var.ceilings
+
+  name                  = "${var.prefix}-exec-${each.key}"
   max_session_duration  = 3600
   force_detach_policies = true
 
@@ -234,235 +240,234 @@ resource "aws_iam_role" "exec" {
   })
 }
 
-resource "aws_iam_policy" "ceiling" {
-  count = length(var.ceiling_policy_statements) > 0 ? 1 : 0
-
-  name        = "${var.prefix}-ceiling"
-  description = "Upper bound of every aws-gate token session."
-
-  policy = jsonencode({
-    Version   = "2012-10-17"
-    Statement = var.ceiling_policy_statements
-  })
-}
-
-moved {
-  from = aws_iam_policy.ceiling
-  to   = aws_iam_policy.ceiling[0]
-}
-
 # ---------------------------------------------------------------------------
 # Guardrails: the backstop. Explicit denies on control-plane services and on
 # the gate's own resources. Table write would un-revoke a token; ECR push or
-# function code updates would run code as the gate role, which is the full
-# ceiling. Function and repository ARNs are built from names, so the boundary
-# (which holds these statements, and which IAM won't delete while token roles
-# use it) doesn't block the rest of a destroy.
-#
-# IAM is denied except creating service-linked roles and, with
-# token_iam_prefix, roles, instance profiles and policies named with it at
-# path /. iam:PermissionsBoundary guards every role permission or trust
-# change; PassRole, instance profiles and policies are guarded by the name.
+# function code updates would run code as the gate role, which can assume
+# every exec role. Function and repository ARNs are built from names, so a
+# ceiling policy (which holds these statements, and which IAM won't delete
+# while roles use it as their boundary) doesn't block the rest of a destroy.
 # ---------------------------------------------------------------------------
 locals {
-  account      = data.aws_caller_identity.current.account_id
-  region       = data.aws_region.current.region
-  token_iam_on = var.token_iam_prefix != null
-  iam_types    = ["role", "instance-profile", "policy"]
-  token_iam_resources = local.token_iam_on ? [
-    for type in local.iam_types : "arn:aws:iam::${local.account}:${type}/${var.token_iam_prefix}*"
-  ] : []
-  token_iam_roles = try(local.token_iam_resources[0], null) # role/<prefix>*
-  boundary_name   = "${var.prefix}-boundary"
-  boundary_arn    = "arn:aws:iam::${local.account}:policy/${local.boundary_name}"
+  account = data.aws_caller_identity.current.account_id
+  region  = data.aws_region.current.region
   # Only CreateServiceLinkedRole carries iam:AWSServiceName, so this exempts exactly it. Never
   # exempt IAM actions with NotAction instead: in a Deny it matches every other service too.
   not_service_linked_role = { Null = { "iam:AWSServiceName" = "true" } }
 
-  guardrail_statements = concat(
-    [
-      {
-        Sid    = "DenyControlPlane"
-        Effect = "Deny"
-        Action = [
-          "sts:*",
-          "organizations:*",
-          "account:*",
-          "cloudtrail:*",
-          "config:*",
-          "guardduty:*",
-          "securityhub:*",
-          # Identity Center: users, groups and permission set assignments.
-          "sso:*",
-          "sso-directory:*",
-          "identitystore:*",
-          # Sharing resources out of the account.
-          "ram:*",
-        ]
-        Resource = "*"
-      },
-      {
-        Sid       = "DenyIam"
-        Effect    = "Deny"
-        Action    = "iam:*"
-        Condition = local.not_service_linked_role
-        # One value type for both branches: conditional objects with different keys don't type-check.
-        (local.token_iam_on ? "NotResource" : "Resource") = coalescelist(local.token_iam_resources, ["*"])
-      },
-      {
-        # Recovery: no destroying keys (data encrypted under them becomes unreadable).
-        Sid    = "DenyDestroyingKeys"
-        Effect = "Deny"
-        Action = [
-          "kms:ScheduleKeyDeletion",
-          "kms:DisableKey",
-        ]
-        Resource = "*"
-      },
-      {
-        Sid    = "DenyGateResources"
-        Effect = "Deny"
-        Action = "*"
-        Resource = concat(
-          [
-            var.tokens_table_arn,
-            "${var.tokens_table_arn}/*",
-            "arn:aws:ecr:${local.region}:${local.account}:repository/${var.prefix}",
-            data.aws_s3_bucket.state.arn,
-            "${data.aws_s3_bucket.state.arn}/*",
-          ],
-          flatten([
-            for fn in keys(local.functions) : [
-              "arn:aws:lambda:${local.region}:${local.account}:function:${var.prefix}-${fn}",
-              "arn:aws:lambda:${local.region}:${local.account}:function:${var.prefix}-${fn}:*",
-            ]
-          ]),
-          flatten([
-            for lg in values(var.log_groups) : [lg.arn, "${lg.arn}:*"]
-          ]),
-        )
-      },
-    ],
-    [
-      for s in [
-        {
-          # A role without a boundary has no iam:PermissionsBoundary key, and a negated
-          # operator matches a missing key, so roles made elsewhere stay untouchable.
-          Sid    = "DenyRoleChangesWithoutBoundary"
-          Effect = "Deny"
-          Action = [
-            "iam:CreateRole",
-            "iam:PutRolePermissionsBoundary",
-            "iam:PutRolePolicy",
-            "iam:DeleteRolePolicy",
-            "iam:AttachRolePolicy",
-            "iam:DetachRolePolicy",
-            "iam:UpdateAssumeRolePolicy",
-            "iam:UpdateRole",
-            "iam:UpdateRoleDescription",
-            "iam:DeleteRole",
+  guardrail_statements = [
+    {
+      Sid    = "DenyControlPlane"
+      Effect = "Deny"
+      Action = [
+        "sts:*",
+        "organizations:*",
+        "account:*",
+        "cloudtrail:*",
+        "config:*",
+        "guardduty:*",
+        "securityhub:*",
+        # Identity Center: users, groups and permission set assignments.
+        "sso:*",
+        "sso-directory:*",
+        "identitystore:*",
+        # Sharing resources out of the account.
+        "ram:*",
+      ]
+      Resource = "*"
+    },
+    {
+      # Recovery: no destroying keys (data encrypted under them becomes unreadable).
+      Sid    = "DenyDestroyingKeys"
+      Effect = "Deny"
+      Action = [
+        "kms:ScheduleKeyDeletion",
+        "kms:DisableKey",
+      ]
+      Resource = "*"
+    },
+    {
+      Sid    = "DenyGateResources"
+      Effect = "Deny"
+      Action = "*"
+      Resource = concat(
+        [
+          var.tokens_table_arn,
+          "${var.tokens_table_arn}/*",
+          "arn:aws:ecr:${local.region}:${local.account}:repository/${var.prefix}",
+          data.aws_s3_bucket.state.arn,
+          "${data.aws_s3_bucket.state.arn}/*",
+        ],
+        flatten([
+          for fn in keys(local.functions) : [
+            "arn:aws:lambda:${local.region}:${local.account}:function:${var.prefix}-${fn}",
+            "arn:aws:lambda:${local.region}:${local.account}:function:${var.prefix}-${fn}:*",
           ]
-          Resource  = local.token_iam_roles
-          Condition = { StringNotEquals = { "iam:PermissionsBoundary" = local.boundary_arn } }
-        },
-        {
-          # IAM's * matches across /, so role/<p>* also matches role/<p>x/AnyName: deny every
-          # path but /, or a token could take any free name (names are unique across paths).
-          Sid       = "DenyIamPaths"
-          Effect    = "Deny"
-          Action    = "iam:*"
-          Condition = local.not_service_linked_role
-          Resource  = [for type in local.iam_types : "arn:aws:iam::${local.account}:${type}/*/*"]
-        },
-        {
-          Sid      = "KeepBoundary"
-          Effect   = "Deny"
-          Action   = "iam:DeleteRolePermissionsBoundary"
-          Resource = local.token_iam_roles
-        },
-      ] : s if local.token_iam_on
-    ],
-  )
+        ]),
+        flatten([
+          for lg in values(var.log_groups) : [lg.arn, "${lg.arn}:*"]
+        ]),
+      )
+    },
+  ]
 }
 
+# Ceilings without IAM: no IAM except creating service-linked roles.
 resource "aws_iam_policy" "guardrails" {
   name        = "${var.prefix}-guardrails"
   description = "Explicit denies for aws-gate token sessions: IAM and other control-plane services, and the gate's own resources."
 
   policy = jsonencode({
-    Version   = "2012-10-17"
-    Statement = local.guardrail_statements
+    Version = "2012-10-17"
+    Statement = concat(local.guardrail_statements, [{
+      Sid       = "DenyIam"
+      Effect    = "Deny"
+      Action    = "iam:*"
+      Resource  = "*"
+      Condition = local.not_service_linked_role
+    }])
   })
 }
 
 # ---------------------------------------------------------------------------
-# Token IAM (only with token_iam_prefix). token-iam lets exec sessions manage
-# the prefix. boundary is the most an exec session can do, as one policy: the
-# permissions boundary of every role a token makes, so such a role stays within
-# exec's reach, guardrails included. It copies the ceiling ARN documents at
-# apply time, so it is never attached to exec (a narrowed ceiling policy would
-# not narrow exec until the next apply).
+# IAM ceilings. Tokens manage the roles, instance profiles and policies under
+# the path /<prefix>/<ceiling>/: the path is part of the ARN, set at creation
+# and immutable, so it can't be forged or changed. The ceiling policy is both
+# the exec role's only policy and the permissions boundary every role under
+# the path must carry, so a role a token makes, and any role that role makes,
+# can do no more than the token's ceiling. It copies the documents of
+# policy_arns at apply time; exec and its roles share the copy.
 # ---------------------------------------------------------------------------
+locals {
+  iam_ceilings       = { for name, c in var.ceilings : name => c if c.iam }
+  aws_managed        = "arn:aws:iam::aws:policy/*"
+  iam_paths          = { for name in keys(local.iam_ceilings) : name => "/${var.prefix}/${name}/" }
+  ceiling_policy_arn = { for name in keys(local.iam_ceilings) : name => "arn:aws:iam::${local.account}:policy/${var.prefix}-ceiling-${name}" }
+  # role/..., instance-profile/..., policy/... under the ceiling's path.
+  own_iam = {
+    for name, path in local.iam_paths : name => [
+      for type in ["role", "instance-profile", "policy"] : "arn:aws:iam::${local.account}:${type}${path}*"
+    ]
+  }
+
+  iam_statements = {
+    for name, own in local.own_iam : name => [
+      {
+        Sid      = "OwnIam"
+        Effect   = "Allow"
+        Action   = "iam:*"
+        Resource = own
+      },
+      {
+        # Terraform's aws_iam_policy data source reads AWS managed policies.
+        Sid      = "ReadAwsManagedPolicies"
+        Effect   = "Allow"
+        Action   = ["iam:GetPolicy", "iam:GetPolicyVersion"]
+        Resource = local.aws_managed
+      },
+      {
+        Sid         = "DenyIam"
+        Effect      = "Deny"
+        Action      = "iam:*"
+        NotResource = concat(own, [local.aws_managed])
+        Condition   = local.not_service_linked_role
+      },
+      {
+        # Names are unique across paths: no squatting the gate's own names (future exec roles
+        # and ceiling policies) under the ceiling's path.
+        Sid      = "DenyGateNames"
+        Effect   = "Deny"
+        Action   = "iam:*"
+        Resource = [for arn in own : "${trimsuffix(arn, "*")}${var.prefix}-*"]
+      },
+      {
+        Sid       = "RequireBoundary"
+        Effect    = "Deny"
+        Action    = ["iam:CreateRole", "iam:PutRolePermissionsBoundary"]
+        Resource  = "*"
+        Condition = { StringNotEquals = { "iam:PermissionsBoundary" = local.ceiling_policy_arn[name] } }
+      },
+      {
+        Sid      = "KeepBoundary"
+        Effect   = "Deny"
+        Action   = "iam:DeleteRolePermissionsBoundary"
+        Resource = "*"
+      },
+      {
+        # Within the boundary either way; this keeps holders from attaching policies of other
+        # ceilings (and so blocking their deletion).
+        Sid       = "AttachOwnOrAwsPolicies"
+        Effect    = "Deny"
+        Action    = "iam:AttachRolePolicy"
+        Resource  = "*"
+        Condition = { ArnNotLike = { "iam:PolicyARN" = [local.aws_managed, "arn:aws:iam::${local.account}:policy${local.iam_paths[name]}*"] } }
+      },
+    ]
+  }
+}
+
 data "aws_iam_policy" "ceiling" {
-  for_each = local.token_iam_on ? toset(var.ceiling_policy_arns) : toset([])
-  arn      = each.value
+  for_each = merge([
+    for name, c in local.iam_ceilings : { for arn in c.policy_arns : "${name} ${arn}" => arn }
+  ]...)
+  arn = each.value
 }
 
 locals {
-  token_iam_statement = { Sid = "TokenIam", Effect = "Allow", Action = "iam:*", Resource = local.token_iam_resources }
-  boundary_policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      # Sids dropped: they must be unique, and the sources may repeat them.
-      for s in concat(
-        var.ceiling_policy_statements,
-        flatten([for doc in values(data.aws_iam_policy.ceiling) : jsondecode(doc.policy).Statement]),
-        [local.token_iam_statement],
-        local.guardrail_statements,
-      ) : { for k, v in s : k => v if k != "Sid" }
-    ]
-  })
+  iam_ceiling_policies = {
+    for name, c in local.iam_ceilings : name => jsonencode({
+      Version = "2012-10-17"
+      Statement = [
+        # Sids dropped: they must be unique, and the sources may repeat them.
+        for s in concat(
+          c.policy_json == null ? [] : flatten([jsondecode(c.policy_json).Statement]),
+          flatten([for arn in c.policy_arns : jsondecode(data.aws_iam_policy.ceiling["${name} ${arn}"].policy).Statement]),
+          local.iam_statements[name],
+          local.guardrail_statements,
+        ) : { for k, v in s : k => v if k != "Sid" }
+      ]
+    })
+  }
 }
 
-resource "aws_iam_policy" "token_iam" {
-  count = local.token_iam_on ? 1 : 0
+resource "aws_iam_policy" "ceiling" {
+  for_each = local.iam_ceiling_policies
 
-  name        = "${var.prefix}-token-iam"
-  description = "Lets aws-gate token sessions manage IAM resources under token_iam_prefix (the guardrails require the boundary)."
-
-  policy = jsonencode({
-    Version   = "2012-10-17"
-    Statement = [local.token_iam_statement]
-  })
-}
-
-resource "aws_iam_policy" "boundary" {
-  count = local.token_iam_on ? 1 : 0
-
-  name        = local.boundary_name
-  description = "Most an aws-gate token session can do; the permissions boundary of every role a token makes."
-
-  policy = local.boundary_policy
+  name        = "${var.prefix}-ceiling-${each.key}"
+  description = "aws-gate ceiling ${each.key}: its exec role's only policy, and the permissions boundary of every role under ${local.iam_paths[each.key]}."
+  policy      = each.value
 
   lifecycle {
     precondition {
       # jsonencode emits no whitespace, which IAM doesn't count either.
-      condition     = length(local.boundary_policy) <= 6144
-      error_message = "The boundary (ceiling + guardrails) exceeds IAM's 6,144-character managed policy limit: use a smaller ceiling to enable token_iam_prefix."
+      condition     = length(each.value) <= 6144
+      error_message = "Ceiling ${each.key}: its policy (ceiling, IAM rules and guardrails) exceeds IAM's 6,144-character managed policy limit. Use a smaller ceiling, or turn off iam."
     }
   }
 }
 
-resource "aws_iam_role_policy_attachment" "exec" {
-  # Keys are known at plan time: "ceiling" (the statements policy, when there is one),
-  # "guardrails", "token_iam" (with token_iam_prefix) and each ceiling_policy_arns entry by its ARN.
-  for_each = merge(
-    { guardrails = aws_iam_policy.guardrails.arn },
-    length(var.ceiling_policy_statements) > 0 ? { ceiling = aws_iam_policy.ceiling[0].arn } : {},
-    local.token_iam_on ? { token_iam = aws_iam_policy.token_iam[0].arn } : {},
-    { for arn in var.ceiling_policy_arns : arn => arn },
-  )
+# policy_json of a ceiling without IAM. A different name from the ceiling policy above, so
+# turning iam off replaces that policy (which fails while roles use it as their boundary)
+# instead of weakening the boundary in place.
+resource "aws_iam_policy" "statements" {
+  for_each = { for name, c in var.ceilings : name => c.policy_json if !c.iam && c.policy_json != null }
 
-  role       = aws_iam_role.exec.name
+  name        = "${var.prefix}-policy-${each.key}"
+  description = "aws-gate ceiling ${each.key}."
+  policy      = each.value
+}
+
+resource "aws_iam_role_policy_attachment" "exec" {
+  # Keys are known at plan time: "<ceiling>/ceiling" for an IAM ceiling; otherwise
+  # "<ceiling>/guardrails", "<ceiling>/statements" (policy_json) and "<ceiling>/<arn>".
+  for_each = merge([
+    for name, c in var.ceilings : c.iam ? { "${name}/ceiling" = aws_iam_policy.ceiling[name].arn } : merge(
+      { "${name}/guardrails" = aws_iam_policy.guardrails.arn },
+      c.policy_json == null ? {} : { "${name}/statements" = aws_iam_policy.statements[name].arn },
+      { for arn in c.policy_arns : "${name}/${arn}" => arn },
+    )
+  ]...)
+
+  role       = aws_iam_role.exec[split("/", each.key)[0]].name
   policy_arn = each.value
 }

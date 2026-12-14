@@ -3,9 +3,15 @@ output "function_url" {
   value       = aws_lambda_function_url.gate.function_url
 }
 
-output "exec_role_arn" {
-  description = "ARN of the exec (ceiling) role."
-  value       = aws_iam_role.exec.arn
+output "ceilings" {
+  description = "Per ceiling: its exec role, and for an IAM ceiling the path and permissions boundary of the IAM resources its tokens manage."
+  value = {
+    for name, c in var.ceilings : name => {
+      exec_role_arn = aws_iam_role.exec[name].arn
+      iam_path      = c.iam ? local.iam_paths[name] : null
+      boundary_arn  = c.iam ? aws_iam_policy.ceiling[name].arn : null
+    }
+  }
 }
 
 output "ecr_repository_url" {
@@ -21,9 +27,4 @@ output "gate_function_name" {
 output "runner_function_name" {
   description = "Name of the runner Lambda function."
   value       = aws_lambda_function.this["runner"].function_name
-}
-
-output "token_iam_boundary_arn" {
-  description = "Permissions boundary every role under token_iam_prefix must carry (null when off)."
-  value       = one(aws_iam_policy.boundary[*].arn)
 }

@@ -149,24 +149,53 @@ command, so each command is a new session in the account's audit log.
 
 Some gates let tokens create IAM roles for their workloads (a Lambda function's role, an ECS
 task role, an instance profile). Ask the issuer whether yours does; if so, they give you a
-**name prefix** and a **boundary ARN**. Then:
+**path** (like `/aws-gate/teamx/`) and a **boundary ARN**. Then:
 
-- Start every role, instance profile and managed policy name with the prefix, and leave the
-  path at `/`.
-- Give every role the boundary: `--permissions-boundary <arn>` on `aws iam create-role`,
-  `permissions_boundary` in Terraform, `PermissionsBoundary` in CloudFormation.
-- CloudFormation names roles after the stack, so start the stack name with the prefix. CDK
-  works only with `CliCredentialsStackSynthesizer` (its default synthesizer assumes bootstrap
-  roles, which tokens can't) and `PermissionsBoundary.of(app).apply(...)`.
+- Create every role, instance profile and managed policy under the path: `--path` in the
+  AWS CLI, `path` in Terraform, `Path` in CloudFormation.
+- Give every role the boundary: `--permissions-boundary <arn>`, `permissions_boundary` in
+  Terraform, `PermissionsBoundary` in CloudFormation.
+- Attach AWS managed policies or your own policies under the path; inline policies work too.
 
 ```bash
-aws-gate iam create-role --role-name gated-teamx-worker \
-  --permissions-boundary arn:aws:iam::111122223333:policy/aws-gate-boundary \
+aws-gate iam create-role --role-name worker --path /aws-gate/teamx/ \
+  --permissions-boundary arn:aws:iam::111122223333:policy/aws-gate-ceiling-teamx \
   --assume-role-policy-document '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"lambda.amazonaws.com"},"Action":"sts:AssumeRole"}]}'
 ```
 
-An explicit deny on an IAM call usually means a missing prefix or boundary. The boundary caps
-what the role can do at what the gate allows any token, whatever policies you attach.
+Tools:
+
+- **Terraform:** set both on each resource, or a module's inputs (often `role_path` and
+  `role_permissions_boundary`). A module that creates IAM without a path input fails; turn
+  its role creation off and pass in a role you made.
+- **CDK:** use `CliCredentialsStackSynthesizer` with a bucket you own (tokens can't assume
+  the bootstrap roles or run `cdk bootstrap`), the boundary on every role through `cdk.json`
+  context, `"@aws-cdk/core:permissionsBoundary": {"name": "aws-gate-ceiling-teamx"}`, and an
+  aspect that sets the path on every IAM resource, for example:
+
+  ```ts
+  import { Aspects, CfnResource } from "aws-cdk-lib";
+  import { IConstruct } from "constructs";
+
+  const iamTypes = ["AWS::IAM::Role", "AWS::IAM::InstanceProfile", "AWS::IAM::ManagedPolicy"];
+  Aspects.of(app).add({
+    visit(node: IConstruct) {
+      if (CfnResource.isCfnResource(node) && iamTypes.includes(node.cfnResourceType)) {
+        node.addPropertyOverride("Path", "/aws-gate/teamx/");
+      }
+    },
+  });
+  ```
+- **CloudFormation and CDK deploys** run on your own vended credentials, which last at most
+  an hour. Don't give a stack a service role (`--role-arn`): anyone who can update the stack
+  could use it.
+- **EKS:** map roles with access entries; the `aws-auth` ConfigMap rejects role ARNs with a
+  path.
+
+An explicit deny on an IAM call usually means a missing path or boundary, or a name starting
+with `aws-gate-`, which the gate reserves. Role names are unique in the account whatever their
+path. Your roles can do no more than your token's ceiling, whatever policies you attach, and
+can't assume other roles.
 
 ## What errors mean
 

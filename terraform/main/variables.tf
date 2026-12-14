@@ -5,7 +5,7 @@ variable "region" {
 }
 
 variable "prefix" {
-  description = "Name prefix for every resource (<prefix>-tokens, <prefix>-gate, <prefix>-exec, ...). Must match the bootstrap stack and the admin CLI's --prefix."
+  description = "Name prefix for every resource (<prefix>-tokens, <prefix>-gate, <prefix>-exec-<ceiling>, ...). Must match the bootstrap stack and the admin CLI's --prefix."
   type        = string
   default     = "aws-gate"
 
@@ -43,44 +43,43 @@ variable "log_retention_days" {
   default     = 90
 }
 
-variable "ceiling_policy_statements" {
-  description = "IAM policy statements for the <prefix>-ceiling policy on the exec role (the upper bound of every token, plus IAM under token_iam_prefix when set). null uses the gate module default: ec2:StartInstances, ec2:StopInstances and ec2:RebootInstances on instance/*, plus ec2:DescribeInstances on *. See the gate module variable for what must never be granted here."
-  type        = any
-  default     = null
-}
-
-variable "ceiling_policy_arns" {
-  description = "Existing managed policies added to the ceiling, e.g. [\"arn:aws:iam::aws:policy/PowerUserAccess\"]. Set ceiling_policy_statements = [] to use only these. The guardrails still apply."
-  type        = list(string)
-  default     = []
-}
-
-variable "token_iam_prefix" {
-  description = "Lets tokens manage IAM roles, instance profiles and managed policies whose names start with this prefix (e.g. \"gated-\"), each role capped by the <prefix>-boundary policy. null denies all IAM except creating service-linked roles. See docs/admin.md, \"Letting tokens manage IAM roles\": a token allowed to create and pass these roles can act with the full ceiling."
-  type        = string
-  default     = null
+variable "ceilings" {
+  description = "Ceilings by name, e.g. { default = { policy_arns = [\"arn:aws:iam::aws:policy/PowerUserAccess\"] }, teamx = { policy_arns = [...], iam = true } }. Each is its own exec role and the upper bound of the tokens issued for it. null uses the gate module default: one ceiling, \"default\", that only starts, stops, reboots and describes EC2 instances. See the gate module variable for its shape and for what must never be granted, and docs/admin.md."
+  type = map(object({
+    policy_arns = optional(list(string), [])
+    policy_json = optional(string)
+    iam         = optional(bool, false)
+  }))
+  default = null
 
   validation {
-    condition     = var.token_iam_prefix == null || can(regex("^[A-Za-z0-9+=,.@_-]{2,32}$", var.token_iam_prefix))
-    error_message = "token_iam_prefix must be 2-32 IAM name characters (letters, digits, +=,.@_-), without / or wildcards."
+    condition     = var.ceilings == null ? true : length(var.ceilings) > 0
+    error_message = "Define at least one ceiling."
   }
 
-  # The guardrails deny pathed roles, but AWS and the gate also name roles at path / (e.g.
-  # AWSControlTowerExecution, <prefix>-exec).
+  # Part of role names (<prefix>-exec-<name>) and paths; no / so paths can't nest.
   validation {
-    condition = var.token_iam_prefix == null || alltrue([
-      for reserved in ["aws", "${var.prefix}-"] :
-      !startswith(lower(var.token_iam_prefix), lower(reserved)) && !startswith(lower(reserved), lower(var.token_iam_prefix))
-    ])
-    error_message = "token_iam_prefix must not overlap \"aws\" or the gate's own \"<prefix>-\" names (case-insensitive)."
+    condition     = var.ceilings == null ? true : alltrue([for name in keys(var.ceilings) : can(regex("^[a-z0-9][a-z0-9-]{0,23}$", name))])
+    error_message = "Ceiling names must be 1-24 lowercase letters, digits and hyphens, starting with a letter or digit."
   }
 
-  # A ceiling policy under the prefix would let tokens rewrite their own ceiling.
   validation {
-    condition = var.token_iam_prefix == null || alltrue([
-      for arn in var.ceiling_policy_arns :
-      !startswith(lower(try(split(":policy/", arn)[1], "")), lower(var.token_iam_prefix)) if !startswith(arn, "arn:aws:iam::aws:")
-    ])
-    error_message = "No ceiling_policy_arns entry may be named or pathed under token_iam_prefix: tokens could rewrite it."
+    condition     = var.ceilings == null ? true : alltrue([for c in values(var.ceilings) : length(c.policy_arns) > 0 || c.policy_json != null])
+    error_message = "Every ceiling needs policy_arns, policy_json or both."
+  }
+
+  validation {
+    condition     = var.ceilings == null ? true : alltrue([for c in values(var.ceilings) : c.policy_json == null || can(jsondecode(c.policy_json).Statement)])
+    error_message = "policy_json must be a policy document (JSON with a Statement)."
+  }
+
+  # A ceiling policy under an IAM path would let that ceiling's tokens rewrite it.
+  validation {
+    condition = var.ceilings == null ? true : alltrue(flatten([
+      for c in values(var.ceilings) : [
+        for arn in c.policy_arns : can(regex("^arn:aws:iam::(aws|[0-9]{12}):policy/", arn)) && !strcontains(arn, ":policy/${var.prefix}/")
+      ]
+    ]))
+    error_message = "policy_arns must be IAM managed policy ARNs, none under the path /<prefix>/."
   }
 }

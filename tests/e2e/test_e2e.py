@@ -6,14 +6,16 @@ Environment:
   AWS_GATE_PREFIX         resource prefix (default aws-gate)
   E2E_INSTANCE_ID         an instance the scoped test token may act on
   E2E_OTHER_INSTANCE_ID   optional: a real second instance it may not
-  E2E_TOKEN_IAM_PREFIX    the stack's token_iam_prefix; the IAM prefix test skips without it
+  E2E_IAM_CEILING         optional: a ceiling with iam = true; its tests skip without it
   AWS_GATE_CLIENT         the built Go client (default build/aws-gate)
 
-Operator credentials must be configured. Changes are limited to the gate's own table and
-revocation policy, plus, for the IAM prefix test, roles and an instance profile under the
-prefix that it deletes again (it also needs iam:SimulatePrincipalPolicy); teardown revokes
-every test token and rebuilds. Mutating EC2 calls use
---dry-run: DryRunOperation means allowed, UnauthorizedOperation means denied.
+Tokens are issued on the "default" ceiling unless a test names another. Operator credentials
+must be configured. Changes are limited to the gate's own table and revocation policies, plus,
+for the IAM ceiling test, a role, instance profile and policy under the ceiling's path that it
+deletes again, and an Auto Scaling service-linked role with a test suffix that it deletes
+too (it also needs iam:SimulatePrincipalPolicy); teardown revokes every test token and
+rebuilds. Mutating EC2 calls use --dry-run: DryRunOperation means allowed,
+UnauthorizedOperation means denied.
 """
 
 import contextlib
@@ -35,7 +37,8 @@ REGION = os.getenv("AWS_GATE_REGION", "us-east-1")
 PREFIX = os.getenv("AWS_GATE_PREFIX", "aws-gate")
 INSTANCE = os.getenv("E2E_INSTANCE_ID", "")
 OTHER_INSTANCE = os.getenv("E2E_OTHER_INSTANCE_ID", "")
-TOKEN_IAM_PREFIX = os.getenv("E2E_TOKEN_IAM_PREFIX", "")
+IAM_CEILING = os.getenv("E2E_IAM_CEILING", "")
+CEILINGS = ["default", *([IAM_CEILING] if IAM_CEILING else [])]
 CLIENT = os.getenv("AWS_GATE_CLIENT", str(Path(__file__).parents[2] / "build" / "aws-gate"))
 
 
@@ -66,10 +69,10 @@ def admin(*args):
 
 @pytest.fixture(scope="module")
 def issue(tmp_path_factory):
-    """``issue(policy_doc, modes)`` creates an e2e token; teardown revokes them all."""
+    """``issue(policy_doc, modes, ceiling)`` creates an e2e token; teardown revokes them all."""
     issued = []
 
-    def _issue(document, modes="proxy"):
+    def _issue(document, modes="proxy", ceiling="default"):
         path = tmp_path_factory.mktemp("policy") / "policy.json"
         path.write_text(json.dumps(document))
         r = admin(
@@ -82,6 +85,8 @@ def issue(tmp_path_factory):
             "2h",
             "--modes",
             modes,
+            "--ceiling",
+            ceiling,
         )
         assert r.returncode == 0, r.stderr
         token = r.stdout.strip()
@@ -159,8 +164,8 @@ def denied(token, *args, **options):
 
 
 def test_allow_all_token_stays_inside_ceiling_and_guardrails(issue):
-    """Works with any ceiling, including PowerUserAccess: IAM outside the token IAM prefix
-    and all of STS are always out of reach."""
+    """Works with any ceiling, including PowerUserAccess: IAM and all of STS are always out
+    of reach of a ceiling without iam."""
     token = issue(policy({"Effect": "Allow", "Action": "*", "Resource": "*"}))
     # A user that doesn't exist: a regressed deny fails the test without creating anything.
     denied(token, "iam", "delete-user", user_name="aws-gate-e2e-none")
@@ -183,15 +188,18 @@ def test_guardrails_deny_own_resources(issue):
         denied(token, "--region", REGION, *args)
 
 
-@pytest.mark.skipif(not TOKEN_IAM_PREFIX, reason="E2E_TOKEN_IAM_PREFIX not set")
-def test_token_iam_prefix(aws, issue):
-    """Under the prefix a token manages roles only with the boundary, and a role it makes
-    can do no more than the exec role, even with AdministratorAccess attached."""
+@pytest.mark.skipif(
+    IAM_CEILING in ("", "default"), reason="E2E_IAM_CEILING not set to a ceiling other than default"
+)
+def test_iam_ceiling(aws, issue):
+    """Under its path a token manages IAM only with the boundary, and a role it makes can do
+    no more than its exec role, even with AdministratorAccess attached."""
     session, account = aws
     iam = session.client("iam")
     arn = f"arn:aws:iam::{account}"
-    boundary = f"{arn}:policy/{PREFIX}-boundary"
-    exec_role = f"{PREFIX}-exec"
+    path = f"/{PREFIX}/{IAM_CEILING}/"
+    boundary = f"{arn}:policy/{PREFIX}-ceiling-{IAM_CEILING}"
+    exec_role = f"{PREFIX}-exec-{IAM_CEILING}"
     trust = json.dumps(
         policy(
             {
@@ -205,10 +213,11 @@ def test_token_iam_prefix(aws, issue):
     permissions = json.dumps(
         policy({"Effect": "Allow", "Action": "s3:ListAllMyBuckets", "Resource": "*"})
     )
-    token = issue(policy({"Effect": "Allow", "Action": "*", "Resource": "*"}))
-    run = f"{TOKEN_IAM_PREFIX}e2e-{token[3:15]}"  # unique per run
-    role, unbounded, profile, outside = f"{run}-role", f"{run}-unbounded", f"{run}-ip", f"x{run}"
+    allow_all = policy({"Effect": "Allow", "Action": "*", "Resource": "*"})
+    token = issue(allow_all, ceiling=IAM_CEILING)
+    run = f"e2e-{token[3:15]}"  # unique per run
     admin_policy = "arn:aws:iam::aws:policy/AdministratorAccess"
+    own_policy = f"{arn}:policy{path}{run}"
 
     def can(operation, **options):
         ok(token, "iam", operation, **options)
@@ -216,72 +225,89 @@ def test_token_iam_prefix(aws, issue):
     def cannot(operation, **options):
         denied(token, "iam", operation, **options)
 
-    new_role = {"assume_role_policy_document": trust}
+    new_role = {"role_name": run, "assume_role_policy_document": trust}
     bounded = new_role | {"permissions_boundary": boundary}
     try:
-        cannot("create-role", role_name=role, **new_role)  # no boundary
-        cannot("create-role", role_name=outside, **bounded)  # outside the prefix
-        cannot("create-role", role_name=outside, path=f"/{run}/", **bounded)  # prefix as path
-        can("create-role", role_name=role, **bounded)
-        can("attach-role-policy", role_name=role, policy_arn=admin_policy)
-        cannot("delete-role-permissions-boundary", role_name=role)
-        cannot("put-role-permissions-boundary", role_name=role, permissions_boundary=admin_policy)
+        cannot("create-role", path=path, **new_role)  # no boundary
+        cannot("create-role", **bounded)  # at /
+        cannot("create-role", path=f"/{PREFIX}/{IAM_CEILING}x/", **bounded)  # another path
+        squat = bounded | {"role_name": f"{PREFIX}-exec-{run}"}  # names are unique across paths
+        cannot("create-role", path=path, **squat)
+        # Another ceiling's token can't use this path.
+        denied(issue(allow_all), "iam", "create-role", path=path, **bounded)
 
-        # A prefixed role made outside the gate, without the boundary, stays untouchable.
-        iam.create_role(RoleName=unbounded, AssumeRolePolicyDocument=trust)
-        cannot("update-assume-role-policy", role_name=unbounded, policy_document=trust)
-        # The gate's own IAM stays out of reach.
-        cannot("put-role-policy", role_name=exec_role, policy_name="x", policy_document=permissions)
-        for name in ("guardrails", "boundary"):
-            gate_policy = f"{arn}:policy/{PREFIX}-{name}"
-            cannot("create-policy-version", policy_arn=gate_policy, policy_document=permissions)
-        # PassRole scope: an outside role can't go into a prefixed instance profile.
-        can("create-instance-profile", instance_profile_name=profile)
-        cannot("add-role-to-instance-profile", instance_profile_name=profile, role_name=exec_role)
+        can("create-role", path=path, **bounded)
+        can("attach-role-policy", role_name=run, policy_arn=admin_policy)
+        cannot("delete-role-permissions-boundary", role_name=run)
+        cannot("put-role-permissions-boundary", role_name=run, permissions_boundary=admin_policy)
+        can("create-policy", policy_name=run, path=path, policy_document=permissions)
+        can("attach-role-policy", role_name=run, policy_arn=own_policy)
+        guardrails = f"{arn}:policy/{PREFIX}-guardrails"
+        cannot("attach-role-policy", role_name=run, policy_arn=guardrails)
+        can("get-policy", policy_arn=admin_policy)  # Terraform reads AWS managed policies
+
+        # The gate's own IAM stays out of reach. These would change nothing if allowed: an
+        # explicit deny comes before NoSuchEntity.
+        cannot("delete-role-policy", role_name=exec_role, policy_name="e2e-none")
+        for gate_policy in (boundary, guardrails):
+            cannot("delete-policy-version", policy_arn=gate_policy, version_id="v999")
+        # PassRole scope: a role outside the path can't go into an instance profile.
+        can("create-instance-profile", instance_profile_name=run, path=path)
+        cannot("add-role-to-instance-profile", instance_profile_name=run, role_name=exec_role)
+        can("add-role-to-instance-profile", instance_profile_name=run, role_name=run)
+        # Checks that the exemption covers everything CreateServiceLinkedRole checks.
+        can("create-service-linked-role", aws_service_name=AUTOSCALING, custom_suffix=run)
 
         # The boundary caps the role at the exec role: once AdministratorAccess has
-        # propagated, it may do what exec may (here, the ceiling) and nothing exec may not.
-        # Decisions are compared as strings: a boundary missing the guardrails would give the
-        # role implicitDeny where exec gets explicitDeny.
-        def decision(name, action, resource):
+        # propagated, it may do what exec may and nothing exec may not. Decisions are compared
+        # as strings: a boundary missing the guardrails would give the role implicitDeny where
+        # exec gets explicitDeny.
+        def decision(role_arn, action, resource):
             return iam.simulate_principal_policy(
-                PolicySourceArn=f"{arn}:role/{name}", ActionNames=[action], ResourceArns=[resource]
+                PolicySourceArn=role_arn, ActionNames=[action], ResourceArns=[resource]
             )["EvaluationResults"][0]["EvalDecision"]
 
+        role_arn, exec_arn = f"{arn}:role{path}{run}", f"{arn}:role/{exec_role}"
         deadline = time.monotonic() + 60
-        while decision(role, "iam:GetRole", f"{arn}:role/{role}") != "allowed":
+        while decision(role_arn, "iam:GetRole", role_arn) != "allowed":
             assert time.monotonic() < deadline, "the role never got AdministratorAccess"
             time.sleep(5)
         cases = (
-            ("ec2:DescribeInstances", "*"),  # granted by the default ceiling
+            ("ec2:DescribeInstances", "*"),
             ("s3:ListAllMyBuckets", "*"),
             ("lambda:ListFunctions", "*"),
             ("dynamodb:PutItem", f"arn:aws:dynamodb:{REGION}:{account}:table/{PREFIX}-tokens"),
             ("iam:CreateUser", f"{arn}:user/{run}"),
-            ("sts:AssumeRole", f"{arn}:role/{exec_role}"),
+            ("iam:CreateRole", f"{arn}:role{path}{run}x"),  # allowed only with the boundary
+            ("sts:AssumeRole", exec_arn),
         )
-        expected = [decision(exec_role, action, resource) for action, resource in cases]
+        expected = [decision(exec_arn, action, resource) for action, resource in cases]
         assert "allowed" in expected, "the ceiling grants none of the compared actions"
         for (action, resource), want in zip(cases, expected, strict=True):
-            assert decision(role, action, resource) == want, action
+            assert decision(role_arn, action, resource) == want, action
     finally:
-        cleanup(iam, [role, unbounded, outside], profile)
+        cleanup(iam, run, own_policy)
 
 
-def cleanup(iam, roles, profile):
-    """Delete what the IAM prefix test may have made, ignoring what isn't there."""
+AUTOSCALING = "autoscaling.amazonaws.com"
+
+
+def cleanup(iam, name, policy_arn):
+    """Delete what the IAM ceiling test may have made, ignoring what isn't there."""
     missing = iam.exceptions.NoSuchEntityException
     with contextlib.suppress(missing):  # also removes exec, should the PassRole deny regress
-        for r in iam.get_instance_profile(InstanceProfileName=profile)["InstanceProfile"]["Roles"]:
-            iam.remove_role_from_instance_profile(
-                InstanceProfileName=profile, RoleName=r["RoleName"]
-            )
-        iam.delete_instance_profile(InstanceProfileName=profile)
-    for name in roles:
+        for r in iam.get_instance_profile(InstanceProfileName=name)["InstanceProfile"]["Roles"]:
+            iam.remove_role_from_instance_profile(InstanceProfileName=name, RoleName=r["RoleName"])
+        iam.delete_instance_profile(InstanceProfileName=name)
+    for role in (name, f"{PREFIX}-exec-{name}"):  # the second only if the squat deny regressed
         with contextlib.suppress(missing):
-            for p in iam.list_attached_role_policies(RoleName=name)["AttachedPolicies"]:
-                iam.detach_role_policy(RoleName=name, PolicyArn=p["PolicyArn"])
-            iam.delete_role(RoleName=name)
+            for p in iam.list_attached_role_policies(RoleName=role)["AttachedPolicies"]:
+                iam.detach_role_policy(RoleName=role, PolicyArn=p["PolicyArn"])
+            iam.delete_role(RoleName=role)
+    with contextlib.suppress(missing):
+        iam.delete_policy(PolicyArn=policy_arn)
+    with contextlib.suppress(missing):  # deleted asynchronously
+        iam.delete_service_linked_role(RoleName=f"AWSServiceRoleForAutoScaling_{name}")
 
 
 def test_malformed_policy_item_is_bad_request(aws):
@@ -321,7 +347,8 @@ def test_unsupported_command_hint(issue, modes, hint):
     assert status == 200 and body["exit_code"] == 2 and hint in body["stderr"]
 
 
-def test_vend_then_revoke(aws, issue):
+@pytest.mark.parametrize("ceiling", CEILINGS)
+def test_vend_then_revoke(aws, issue, ceiling):
     import boto3
     from botocore.exceptions import ClientError
 
@@ -331,7 +358,7 @@ def test_vend_then_revoke(aws, issue):
         "Action": "ec2:StartInstances",
         "Resource": instance_arn(account, INSTANCE),
     }
-    token = issue(policy(statement), "proxy,vend")
+    token = issue(policy(statement), "proxy,vend", ceiling)
     status, creds = gate("/vend", token)
     assert status == 200 and creds["Version"] == 1
 
@@ -362,20 +389,23 @@ def test_vend_then_revoke(aws, issue):
     assert cli(token, "ec2", "describe-instances")[0] == 401
 
 
-def test_operator_cannot_assume_exec(aws):
+@pytest.mark.parametrize("ceiling", CEILINGS)
+def test_operator_cannot_assume_exec(aws, ceiling):
     from botocore.exceptions import ClientError
 
     session, account = aws
     with pytest.raises(ClientError) as e:
         session.client("sts").assume_role(
-            RoleArn=f"arn:aws:iam::{account}:role/{PREFIX}-exec", RoleSessionName="gk_operator"
+            RoleArn=f"arn:aws:iam::{account}:role/{PREFIX}-exec-{ceiling}",
+            RoleSessionName="gk_operator",
         )
     assert e.value.response["Error"]["Code"] == "AccessDenied"
 
 
-def test_exec_trust_policy(aws):
+@pytest.mark.parametrize("ceiling", CEILINGS)
+def test_exec_trust_policy(aws, ceiling):
     session, _ = aws
-    trust = session.client("iam").get_role(RoleName=f"{PREFIX}-exec")["Role"]
+    trust = session.client("iam").get_role(RoleName=f"{PREFIX}-exec-{ceiling}")["Role"]
     statements = trust["AssumeRolePolicyDocument"]["Statement"]
     by_action = {s["Action"]: s["Condition"]["StringLike"] for s in statements}
     assert set(by_action) == {"sts:AssumeRole", "sts:SetSourceIdentity"}

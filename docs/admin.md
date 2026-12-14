@@ -1,8 +1,9 @@
 # Issuing and managing tokens
 
 Issuing needs operator credentials for the account with `dynamodb:PutItem`, `GetItem`,
-`UpdateItem` and `Scan` on the tokens table, `iam:GetRole`, `iam:PutRolePolicy` and
-`iam:DeleteRolePolicy` on the exec role, and `access-analyzer:ValidatePolicy`.
+`UpdateItem` and `Scan` on the tokens table, `iam:ListRoles`, and
+`iam:ListAttachedRolePolicies`, `iam:PutRolePolicy` and `iam:DeleteRolePolicy` on the exec
+roles, and `access-analyzer:ValidatePolicy`.
 
 ```bash
 uv tool install "git+https://github.com/scope-lab-vu/aws-gate.git"
@@ -18,10 +19,8 @@ derive from them.
 
 ## 1. Write the token's policy
 
-The policy is an ordinary IAM identity policy. It can only **narrow** the ceiling (see
-[Changing the ceiling](#changing-the-ceiling)), so anything outside the ceiling is denied no
-matter what the token says. The one addition, if turned on, is
-[IAM under the token IAM prefix](#letting-tokens-manage-iam-roles).
+The policy is an ordinary IAM identity policy. It can only **narrow** its
+[ceiling](#ceilings), so anything outside the ceiling is denied no matter what the token says.
 
 Example: start, stop and reboot one instance, and list instances:
 
@@ -57,6 +56,7 @@ aws-gate-admin create-token \
   --policy policies/alex-ec2.json \
   --expires 90d \
   --modes proxy            # proxy (default) | vend | proxy,vend
+  # --ceiling default      # which ceiling's exec role the token assumes (default: default)
   # --session-seconds 3600 # vend credential lifetime, 1800–3600 (default 3600)
 ```
 
@@ -76,7 +76,7 @@ Choosing a mode:
 ## 3. Manage tokens
 
 ```bash
-aws-gate-admin list                  # all tokens: id, owner, modes, status, expiry
+aws-gate-admin list                  # all tokens: id, owner, ceiling, modes, status, expiry
 aws-gate-admin show gk_xxxx          # details, including the stored policy
 aws-gate-admin revoke gk_xxxx        # revoke one token
 aws-gate-admin revoke-all            # emergency: revoke every token
@@ -84,8 +84,9 @@ aws-gate-admin revoke-all            # emergency: revoke every token
 
 `revoke` has two effects:
 1. The token is refused at once on every gate endpoint.
-2. The token's session id is added to the deny list on `aws-gate-exec`. Credentials already
-   handed out stop working within seconds on new connections, as IAM propagates.
+2. The token's id is added to the deny list on every exec role (keyed on the session's source
+   identity, which is always the token id). Credentials already handed out stop working
+   within seconds on new connections, as IAM propagates.
 
 > [!NOTE]
 > A connection to an AWS service that was already open can keep being authorized for a few
@@ -112,39 +113,43 @@ CloudTrail lookups are regional: add `--region` to see calls a token made in oth
 request (token id, owner, service and command, outcome); it never logs secrets, credentials,
 other arguments or output.
 
-## Changing the ceiling
+## Ceilings
 
 See also the [security model](security.md) for what each layer protects.
 
-The ceiling is two Terraform variables: `ceiling_policy_statements` (your own statements;
-default in `terraform/main/modules/gate/variables.tf`) and `ceiling_policy_arns` (existing
-managed policies). To let tokens do more, set them in `terraform.tfvars` and re-apply. For a
-broad ceiling close to AWS's power user:
+A ceiling is the most a token can do. Each ceiling is its own exec role,
+`<prefix>-exec-<name>`, and each token names one with `--ceiling`. The Terraform variable
+`ceilings` defines them; the default is one ceiling, `default`, that only starts, stops,
+reboots and describes EC2 instances (see `terraform/main/modules/gate/variables.tf`). Set
+it in `terraform.tfvars` and re-apply. For example, a broad ceiling close to AWS's power user
+and a read-only one:
 
 ```hcl
-ceiling_policy_statements = []
-ceiling_policy_arns       = ["arn:aws:iam::aws:policy/PowerUserAccess"]
+ceilings = {
+  default  = { policy_arns = ["arn:aws:iam::aws:policy/PowerUserAccess"] }
+  readonly = { policy_arns = ["arn:aws:iam::aws:policy/ReadOnlyAccess"] }
+}
 ```
 
-The exec role holds at most 10 managed policies (an IAM default): the guardrails, the
-`ceiling_policy_statements` policy, `<prefix>-token-iam` when on, and the
-`ceiling_policy_arns`.
+A ceiling is `policy_arns` (existing managed policies), `policy_json` (a policy document as
+a string; `terraform.tfvars` allows no function calls, so write it as a heredoc) or both. Its
+exec role also holds the guardrails, and at most 10 managed policies in all (an IAM default).
+`terraform output ceilings` lists the exec roles. Tokens issued before ceilings existed use
+`default`. Revoke a ceiling's tokens before removing it: they fail at the gate afterwards.
 
-The guardrails still apply on top of any ceiling. With a broad ceiling, that means token
-holders **cannot**:
+The guardrails apply on top of any ceiling. With a broad ceiling, that means token holders
+**cannot**:
 
-- **Pass a role to anything**, unless you turn on
-  [token IAM](#letting-tokens-manage-iam-roles). No EC2 instance with an instance profile, no
-  Lambda function, ECS task, Step Functions state machine, CodeBuild project, Batch job or
-  SageMaker job that needs a role, and no CloudFormation stack that creates or passes roles.
-  Allowing it would let them run code as other roles, beyond the token's reach.
-- **Use IAM** beyond creating service-linked roles, except under the
-  [token IAM prefix](#letting-tokens-manage-iam-roles) if you turn it on. Service-linked roles are allowed if the
-  ceiling grants them, as `PowerUserAccess` does: the first use of Auto Scaling, Elastic Load
-  Balancing, RDS or ECS creates one, and AWS fixes what it can do. Reading IAM
-  (`iam list-roles`, `get-role` and the like) is denied, so tools that look up roles or
-  policies (Terraform data sources, some console pages) fail, except for what's under the
-  token IAM prefix.
+- **Pass a role to anything**, unless the ceiling is an [IAM ceiling](#iam-ceilings). No EC2
+  instance with an instance profile, no Lambda function, ECS task, Step Functions state
+  machine, CodeBuild project, Batch job or SageMaker job that needs a role, and no
+  CloudFormation stack that creates or passes roles. Allowing it would let them run code as
+  other roles, beyond the token's reach.
+- **Use IAM** beyond creating service-linked roles, except under an IAM ceiling's path.
+  Service-linked roles are allowed if the ceiling grants them, as `PowerUserAccess` does: the
+  first use of Auto Scaling, Elastic Load Balancing, RDS or ECS creates one, and AWS fixes
+  what it can do. Reading IAM (`iam list-roles`, `get-role` and the like) is denied, so tools
+  that look up roles or policies (Terraform data sources, some console pages) fail.
 - **Schedule KMS key deletion or disable keys**, including keys they create.
 - **Use Identity Center or share resources out of the account** (`sso`, `identitystore`,
   `ram`).
@@ -164,93 +169,76 @@ holders **cannot**:
 > carry the token's identity, so revocation can't reach it. That's true even for proxy-only
 > tokens, because the proxy returns results.
 
-## Letting tokens manage IAM roles
+**Ceilings cap power; they don't isolate the people on them.** Two ceilings that can both
+write the same resources (a Lambda function's code, an instance through SSM, an ECS task, a
+bucket a workload reads) let a holder of one act as the other's workloads, including an IAM
+ceiling's roles. Keep such ceilings to disjoint resources, or put teams in separate accounts.
 
-Workloads need roles: a Lambda function's role, an ECS task role, an instance profile. To let
-tokens create them, set a name prefix in `terraform.tfvars` and re-apply:
+## IAM ceilings
+
+Workloads need roles: a Lambda function's role, an ECS task role, an instance profile. Mark a
+ceiling `iam = true` to let its tokens create them:
 
 ```hcl
-token_iam_prefix = "gated-"
+ceilings = {
+  default = { policy_arns = ["arn:aws:iam::aws:policy/ReadOnlyAccess"] }
+  teamx   = { policy_arns = ["arn:aws:iam::aws:policy/PowerUserAccess"], iam = true }
+}
 ```
 
-Tokens may then manage roles, instance profiles and managed policies whose names start with
-the prefix, at path `/`, and pass those roles to services. Every such role must carry the
-permissions boundary `<prefix>-boundary` (`aws-gate-boundary` by default): AWS refuses to
-create the role or change its permissions or trust without it, and it can't be removed. The
-boundary holds the ceiling and the guardrails, so a role a token makes can do no more than a
-token, even with `AdministratorAccess` attached. The rest of IAM stays denied.
+Tokens on `teamx` may then manage roles, instance profiles and managed policies under the
+path `/<prefix>/teamx/` (`/aws-gate/teamx/` by default), and pass those roles to services.
+The path is part of each resource's ARN and can't change after creation, so it says which
+ceiling owns what. Terraform generates one policy, `<prefix>-ceiling-teamx`, that is both
+the exec role's only policy and the permissions boundary every role under the path must
+carry: AWS refuses to create such a role without it, and it can't be removed. So a role a
+token makes, and any role that role makes, can do no more than the token's ceiling, even with
+`AdministratorAccess` attached. Roles may attach AWS managed policies and policies under
+their own path. Everything else in IAM stays denied, including names starting with
+`<prefix>-` under the path.
 
 > [!CAUTION]
-> **A token that can create, attach and pass roles under the prefix can act with the whole
-> ceiling, and keep it after revocation.** Its policy limits which names it touches, not what
-> its roles can do: a role with `AdministratorAccess` has the full ceiling, a workload running
-> as it can manage every prefixed role, and a trust policy naming an outside principal keeps
-> that access after the token is revoked. Grant IAM under the prefix only to people you would
-> trust with the ceiling directly. Before turning it on, review existing tokens: any whose
-> policy allows `iam:*` or `"Action": "*"` gets it at the next apply. After revoking such a
-> token, delete what it created; CloudTrail records each call with the token id as
-> `sourceIdentity`.
+> **A token that can create, attach and pass roles on an IAM ceiling can act with the whole
+> ceiling, and keep it after revocation.** Its own policy can narrow the names it touches,
+> not what its roles can do: a role with `AdministratorAccess` has the full ceiling, and a
+> trust policy naming an outside account keeps that access after the token is revoked. Put
+> on an IAM ceiling only people you would trust with that ceiling directly, and give teams
+> that mustn't reach each other separate IAM ceilings with disjoint resources. CloudTrail
+> records every call with the token id as `sourceIdentity`.
 
-**Choosing the prefix.** Pick one that no existing role, policy or instance profile name
-starts with, in any letter case (`aws iam list-roles`, `list-policies --scope Local`,
-`list-instance-profiles`): a token could pass any existing role under it and rewrite any
-policy under it. Avoid overlapping `cdk-` and `OrganizationAccountAccessRole`, which name
-roles with `AdministratorAccess`. Terraform refuses prefixes that overlap `aws` or the gate's
-own names, and ceiling policies under the prefix. Existing roles under the prefix need the
-boundary added once (`aws iam put-role-permissions-boundary`).
-
-**Issuing a token.** Send the prefix and the boundary ARN
-(`terraform -chdir=terraform/main output -raw token_iam_boundary_arn`, after `make tf-init`)
-with the token. Its policy narrows the names, for example `"Action": "iam:*"` on
-`role/gated-teamx-*`, `instance-profile/gated-teamx-*` and `policy/gated-teamx-*`.
+**Issuing a token.** `create-token --ceiling teamx` prints the path and the boundary ARN to
+send with the token (also in `terraform output ceilings`).
 
 **Limits to know:**
 
-- **The boundary is a copy.** It copies the documents of `ceiling_policy_arns` when you
-  apply: re-apply after AWS or you change one of those policies. It must fit IAM's
-  6,144-character limit: `PowerUserAccess` plus the guardrails fits, a ceiling the size of
+- **The ceiling policy is a copy.** It copies the documents of `policy_arns` when you apply:
+  re-apply after AWS or you change one of those policies. It must fit IAM's 6,144-character
+  limit: `PowerUserAccess` plus the IAM rules and guardrails fits, a ceiling the size of
   `ReadOnlyAccess` doesn't, and the apply says so.
-- **Nothing in the account should grant by who the principal is** (`aws:PrincipalTag`,
-  `aws:PrincipalArn` such as `role/gated-*`, `aws:userid`, `aws:SourceIdentity`): not the
-  ceiling, resource policies, key policies or SCP exceptions. A role a token makes is a
-  different principal, with a name and tags the token chooses, and a resource policy that
-  grants it directly isn't limited by the boundary.
-- **Only the gate should create things under the prefix.** IAM can't check the boundary when
-  a role is passed, and can't see where a policy is attached. If your organization allows
-  it, a service control policy closes both gaps for every principal in the account:
+- **Nothing in the account should grant by who the principal is** (`aws:PrincipalArn` such as
+  `role/aws-gate/*`, `aws:PrincipalTag`, `aws:userid`): not the ceiling, resource policies,
+  key policies or SCP exceptions. A resource policy that names a role session
+  (`assumed-role/...`) directly isn't limited by its boundary.
+- **Names are unique across paths.** A holder can take a role name someone else needs later
+  (an operator role, another ceiling's). The gate's own `<prefix>-` names are reserved.
+- **Taking back what a token built.** Revoking a token leaves its roles (and anything else it
+  made, such as a public function URL), and a role that trusts an outside account still
+  works. To clean up an IAM ceiling: set the ceiling to deny everything and apply, which caps
+  every role under its path at once:
 
-  ```json
-  {
-    "Version": "2012-10-17",
-    "Statement": [
-      {
-        "Sid": "PrefixedRolesCarryTheBoundary",
-        "Effect": "Deny",
-        "Action": ["iam:CreateRole", "iam:PutRolePermissionsBoundary"],
-        "Resource": "arn:aws:iam::111122223333:role/gated-*",
-        "Condition": {
-          "StringNotEquals": { "iam:PermissionsBoundary": "arn:aws:iam::111122223333:policy/aws-gate-boundary" }
-        }
-      },
-      {
-        "Sid": "PrefixedRolesKeepTheBoundary",
-        "Effect": "Deny",
-        "Action": "iam:DeleteRolePermissionsBoundary",
-        "Resource": "arn:aws:iam::111122223333:role/gated-*"
-      },
-      {
-        "Sid": "PrefixedPoliciesStayUnderThePrefix",
-        "Effect": "Deny",
-        "Action": ["iam:AttachRolePolicy", "iam:AttachUserPolicy", "iam:AttachGroupPolicy"],
-        "NotResource": "arn:aws:iam::111122223333:role/gated-*",
-        "Condition": { "ArnLike": { "iam:PolicyARN": "arn:aws:iam::111122223333:policy/gated-*" } }
-      }
-    ]
+  ```hcl
+  teamx = {
+    iam         = true
+    policy_json = <<-EOT
+      {"Version": "2012-10-17", "Statement": [{"Effect": "Deny", "Action": "*", "Resource": "*"}]}
+    EOT
   }
   ```
 
-- **Turning it off or destroying the gate.** IAM won't delete a policy that is still some
-  role's boundary. Delete the prefixed roles (or remove their boundary) before setting
-  `token_iam_prefix` back to `null`. `make tf-destroy-gate` replaces everything else but
-  reports an error deleting the boundary while roles use it; that is expected, and the next
-  `make tf-apply` updates it.
+  then delete the roles, instance profiles and policies under the path
+  (`aws iam list-roles --path-prefix /aws-gate/teamx/` and the like); then restore the
+  ceiling. Deleting roles one by one first races with a role that recreates others.
+- **Removing an IAM ceiling** (or setting `iam` back to false): IAM won't delete a policy that
+  is still some role's boundary, so delete the roles under the path first.
+  `make tf-destroy-gate` replaces everything else but reports an error deleting the ceiling
+  policy while roles use it; that is expected, and the next `make tf-apply` updates it.

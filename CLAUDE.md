@@ -1,9 +1,9 @@
 # Repo guidance for AI assistants
 
 aws-gate gives someone scoped access to an AWS account through a bearer token that carries an
-IAM policy. The gate assumes the `aws-gate-exec` role with the token's policy as an STS
-session policy, so AWS IAM enforces every token. See [README.md](README.md) and
-[docs/](docs/) for how it works and is used.
+IAM policy. The gate assumes the exec role of the token's ceiling (`aws-gate-exec-<ceiling>`)
+with the token's policy as an STS session policy, so AWS IAM enforces every token. See
+[README.md](README.md) and [docs/](docs/) for how it works and is used.
 
 ## This repo is public
 
@@ -20,19 +20,21 @@ gitignored `terraform/main/terraform.tfvars`.
 - `skills/aws-gate/`: agent skill for token holders; keep it in step with `docs/client.md`
 - `terraform/`: state bucket (`bootstrap`) and the stack (`main`)
 - `tests/`: `gate`, `admin`, `runner`, `e2e`; `terraform/main/tests/`: `terraform test`
-  (mock provider) for variable validation
+  (mock provider) for variable validation and the ceiling policies
 
 ## Invariants
 
 - IAM is the only policy engine; the gate never evaluates policies itself.
-- Terraform must never manage the `aws-gate-revocations` inline policy on the exec role
+- Terraform must never manage the `aws-gate-revocations` inline policy on the exec roles
   (`tests/admin/test_terraform.py` enforces this), or an apply would undo revocations.
 - Every exec session's name and source identity is the token id, so it can be revoked.
 - The runner runs untrusted command lines and holds no permissions beyond its own logs.
 - Never log tokens, credentials, command arguments or output.
-- With `token_iam_prefix`, tokens change IAM only under the prefix at path `/`, and a role
-  there can't change without the boundary, which holds every guardrail. Never describe IAM
-  under the prefix as a narrow grant: it reaches the whole ceiling.
+- On an IAM ceiling, tokens change IAM only under the path `/<prefix>/<ceiling>/`, and every
+  role there carries the ceiling's policy, which holds every guardrail, as its boundary. Exec
+  roles never carry a path, tag or boundary. Never describe IAM on a ceiling as a narrow
+  grant: it reaches the whole ceiling. Ceilings cap power; they don't isolate holders whose
+  ceilings write the same resources.
 
 ## Checks
 

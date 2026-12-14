@@ -42,11 +42,11 @@ test:
 	TF_DATA_DIR=.terraform/test terraform -chdir=terraform/main init -backend=false -input=false >/dev/null
 	TF_DATA_DIR=.terraform/test terraform -chdir=terraform/main test
 
-# Needs E2E_INSTANCE_ID, optionally E2E_OTHER_INSTANCE_ID (real instances; calls use --dry-run).
+# Needs E2E_INSTANCE_ID, optionally E2E_OTHER_INSTANCE_ID (real instances; calls use --dry-run)
+# and E2E_IAM_CEILING (see docs/deploy.md).
 e2e: client
 	E2E=1 AWS_GATE_PREFIX=$(PREFIX) AWS_GATE_REGION=$(REGION) \
 	AWS_GATE_URL=$$(terraform -chdir=terraform/main output -raw function_url) \
-	E2E_TOKEN_IAM_PREFIX=$$(terraform -chdir=terraform/main output -raw token_iam_prefix 2>/dev/null) \
 	uv run pytest tests/e2e -v
 
 client:

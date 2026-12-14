@@ -101,13 +101,13 @@ aws-gate-admin revoke gk_xxxx
 The gate is a Lambda function in the AWS account, reached over HTTPS. Behind it sit these
 IAM pieces:
 
-- **`aws-gate-exec`**, the role every token's requests run as. Its permissions are the
-  **ceiling**: the most any token can get (plus token IAM, below, if turned on).
-- **Guardrails**, explicit denies on that role that no token can override.
-- **Revocations**, a deny list on that role that `aws-gate-admin` keeps up to date.
-- Optionally, **token IAM**: an allow on that role for IAM roles, instance profiles and
-  policies under a name prefix, and a **boundary** that caps every role a token creates
-  there at the ceiling.
+- **Exec roles** (`aws-gate-exec-<ceiling>`), the roles token requests run as, one per
+  **ceiling**: the most a token on that ceiling can get. Each token names its ceiling.
+- **Guardrails**, explicit denies on every exec role that no token can override.
+- **Revocations**, a deny list on every exec role that `aws-gate-admin` keeps up to date.
+- Optionally, **IAM ceilings**, whose tokens manage IAM roles, instance profiles and policies
+  under the path `/aws-gate/<ceiling>/`, each role capped by the ceiling's own policy as its
+  permissions boundary.
 
 ```mermaid
 flowchart RL
@@ -116,11 +116,10 @@ flowchart RL
             url["Function URL<br/>(bearer-token auth)"]
         end
         sts["STS AssumeRole<br/>Policy = token policy<br/>SessionName = SourceIdentity = token id"]
-        subgraph exec["IAM role: aws-gate-exec"]
-            ceiling["aws-gate-ceiling<br/>(max any token can get)"]
+        subgraph exec["IAM role: aws-gate-exec-&lt;ceiling&gt; (one per ceiling)"]
+            ceiling["ceiling policies<br/>(max a token on it can get)"]
             guard["aws-gate-guardrails<br/>(explicit denies)"]
             revs["aws-gate-revocations<br/>(inline deny, admin-managed)"]
-            tokeniam["aws-gate-token-iam<br/>(optional: IAM under a name prefix)"]
         end
         ddb[("DynamoDB<br/>aws-gate-tokens")]
         runner["Lambda: aws-gate-runner<br/>(logs-only role, locked-down AWS CLI)"]
@@ -151,7 +150,7 @@ flowchart RL
     class cli,awscli,admincli client
     class url,runner lambda
     class ddb data
-    class sts,ceiling,guard,revs,tokeniam iam
+    class sts,ceiling,guard,revs iam
     class services svc
     style laptop fill:#1f6feb22,stroke:#1f6feb
     style admin fill:#1f6feb22,stroke:#1f6feb
@@ -165,28 +164,29 @@ flowchart RL
 1. The client sends the request with the token (`gk_…`) as a bearer token.
 2. The gate checks the token in DynamoDB: secret hash, status, expiry, and whether the token
    allows this mode.
-3. The gate assumes `aws-gate-exec` with the token's policy attached as an STS session
-   policy. The resulting credentials can do only what **both** the ceiling and the token's
-   policy allow, and they are named after the token id, so the deny list can target them.
+3. The gate assumes the exec role of the token's ceiling with the token's policy attached as
+   an STS session policy. The resulting credentials can do only what **both** the ceiling and
+   the token's policy allow, and they are named after the token id, so the deny list can
+   target them.
 4. **Proxy:** the gate passes the command line and those credentials to the **runner**, a
    second Lambda function that runs a locked-down AWS CLI v1 and returns its output.
    **Vend:** the gate returns the credentials to the caller.
 
 Each function has its own IAM role, which keeps powers apart:
 
-- **The gate** can only read the tokens table, assume `aws-gate-exec` and invoke the runner.
+- **The gate** can only read the tokens table, assume the exec roles and invoke the runner.
 - **The runner** can only write its own logs. It runs the token holder's command line, so it
   holds nothing worth stealing.
-- **`aws-gate-exec`** can be assumed only by the gate, and only with a token id as the session
-  name, so every session can be traced to a token and revoked.
+- **The exec roles** can be assumed only by the gate, and only with a token id as the session
+  name and source identity, so every session can be traced to a token and revoked.
 
 ## Security model and limits
 
-A token can do only what both its own policy and the ceiling allow. The guardrails then deny
+A token can do only what both its own policy and its ceiling allow. The guardrails then deny
 a fixed set of actions to every token, including all of IAM except creating service-linked
-roles, all of STS and anything touching the gate's own resources. An operator can let tokens
-manage IAM roles under a name prefix, each capped by a permissions boundary
-([details](docs/admin.md#letting-tokens-manage-iam-roles)). Revoking a token stops it at the
+roles, all of STS and anything touching the gate's own resources. An operator can make a
+ceiling an IAM ceiling, whose tokens create roles under its own path, each capped at the
+ceiling ([details](docs/admin.md#iam-ceilings)). Revoking a token stops it at the
 gate and blocks any credentials it was vended.
 
 See **[docs/security.md](docs/security.md)** for each protective layer and the limits to know

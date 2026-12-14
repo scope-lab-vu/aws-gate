@@ -25,8 +25,7 @@ make tf-bootstrap
 
 # 2. Configure
 cp terraform/main/terraform.tfvars.example terraform/main/terraform.tfvars
-#    set the ceiling (ceiling_policy_statements, ceiling_policy_arns) and
-#    reserved_concurrency as needed
+#    set the ceilings and reserved_concurrency as needed
 
 # 3. First deploy: create the image repository, then build and push
 make tf-bootstrap-ecr
@@ -39,11 +38,26 @@ terraform -chdir=terraform/main output -raw function_url
 
 # 5. Verify (operator credentials; uses real instances with --dry-run)
 make client
-make e2e E2E_INSTANCE_ID=<instance> [E2E_OTHER_INSTANCE_ID=<another instance>]
+make e2e E2E_INSTANCE_ID=<instance> [E2E_OTHER_INSTANCE_ID=<another instance>] \
+  [E2E_IAM_CEILING=<a ceiling with iam = true>]
 ```
 
-With `token_iam_prefix` set, `make e2e` also creates and deletes test roles under the prefix,
-and the operator needs `iam:SimulatePrincipalPolicy`.
+The e2e tests issue tokens on the `default` ceiling, which must allow `ec2:StartInstances` on
+the instance. With `E2E_IAM_CEILING` (an IAM ceiling other than `default` that allows the
+same, `iam:CreateServiceLinkedRole` and `s3:ListAllMyBuckets`, as `PowerUserAccess` does),
+they also create and delete a test role, instance profile, policy and service-linked role
+under that ceiling, and the operator needs `iam:SimulatePrincipalPolicy`.
+
+> [!NOTE]
+> Upgrading from a version without ceilings: replace `ceiling_policy_statements` and
+> `ceiling_policy_arns` in `terraform.tfvars` with `ceilings = { default = { ... } }`
+> (Terraform only warns about the old names, and falls back to the EC2-only default). The
+> apply replaces `<prefix>-exec` with `<prefix>-exec-default`; existing tokens use `default`.
+> Ship the new image with that apply (`make image tf-apply`), and upgrade `aws-gate-admin`
+> before revoking anything: older versions write revocations to `<prefix>-exec`.
+> Terraform removes a role's policies one at a time, so while it replaces a role or switches
+> a ceiling's `iam`, a live session can briefly have its ceiling without the guardrails. Make
+> such changes while no one uses the gate.
 
 All targets take `PREFIX=` and `REGION=` (defaults `aws-gate`, `us-east-1`).
 Every target acts on the account of your current AWS credentials, so to deploy to several
@@ -59,4 +73,4 @@ applies to every account.
 > [!WARNING]
 > Terraform never manages the `aws-gate-revocations` inline policy, so applies never undo a
 > revocation. Don't add `inline_policy`, `managed_policy_arns`, or the `*_exclusive` IAM
-> resources to the exec role.
+> resources to the exec roles.

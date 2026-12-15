@@ -315,7 +315,7 @@ locals {
 # Ceilings without IAM: no IAM except creating service-linked roles.
 resource "aws_iam_policy" "guardrails" {
   name        = "${var.prefix}-guardrails"
-  description = "Explicit denies for aws-gate token sessions: IAM and other control-plane services, and the gate's own resources."
+  description = "Explicit denies for aws-gate token sessions: control-plane services and the gate's own resources."
 
   policy = jsonencode({
     Version = "2012-10-17"

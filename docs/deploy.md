@@ -44,9 +44,9 @@ make e2e E2E_INSTANCE_ID=<instance> [E2E_OTHER_INSTANCE_ID=<another instance>] \
 
 The e2e tests issue tokens on the `default` ceiling, which must allow `ec2:StartInstances` on
 the instance. With `E2E_IAM_CEILING` (an IAM ceiling other than `default` that allows the
-same, `iam:CreateServiceLinkedRole` and `s3:ListAllMyBuckets`, as `PowerUserAccess` does),
+same and `iam:CreateServiceLinkedRole`, as `PowerUserAccess` does),
 they also create and delete a test role, instance profile, policy and service-linked role
-under that ceiling, and the operator needs `iam:SimulatePrincipalPolicy`.
+under that ceiling.
 
 > [!NOTE]
 > Upgrading from a version without ceilings: replace `ceiling_policy_statements` and

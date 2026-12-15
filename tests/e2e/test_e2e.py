@@ -13,9 +13,8 @@ Tokens are issued on the "default" ceiling unless a test names another. Operator
 must be configured. Changes are limited to the gate's own table and revocation policies, plus,
 for the IAM ceiling test, a role, instance profile and policy under the ceiling's path that it
 deletes again, and an Auto Scaling service-linked role with a test suffix that it deletes
-too (it also needs iam:SimulatePrincipalPolicy); teardown revokes every test token and
-rebuilds. Mutating EC2 calls use --dry-run: DryRunOperation means allowed,
-UnauthorizedOperation means denied.
+too; teardown revokes every test token and rebuilds. Mutating EC2 calls use --dry-run:
+DryRunOperation means allowed, UnauthorizedOperation means denied.
 """
 
 import contextlib
@@ -170,8 +169,15 @@ def test_allow_all_token_stays_inside_ceiling_and_guardrails(issue):
     # A user that doesn't exist: a regressed deny fails the test without creating anything.
     denied(token, "iam", "delete-user", user_name="aws-gate-e2e-none")
     denied(token, "iam", "list-roles")  # account-level IAM (resource *)
-    other_role = "arn:aws:iam::123456789012:role/x"
-    denied(token, "sts", "assume-role", role_arn=other_role, role_session_name="e2e-check")
+    # STS doesn't say why it refuses.
+    args, body = run_cli(
+        token,
+        "sts",
+        "assume-role",
+        role_arn="arn:aws:iam::123456789012:role/x",
+        role_session_name="e2e",
+    )
+    assert body["exit_code"] != 0 and "AccessDenied" in body["stderr"], (args, body)
 
 
 def test_guardrails_deny_own_resources(issue):
@@ -258,33 +264,12 @@ def test_iam_ceiling(aws, issue):
         # Checks that the exemption covers everything CreateServiceLinkedRole checks.
         can("create-service-linked-role", aws_service_name=AUTOSCALING, custom_suffix=run)
 
-        # The boundary caps the role at the exec role: once AdministratorAccess has
-        # propagated, it may do what exec may and nothing exec may not. Decisions are compared
-        # as strings: a boundary missing the guardrails would give the role implicitDeny where
-        # exec gets explicitDeny.
-        def decision(role_arn, action, resource):
-            return iam.simulate_principal_policy(
-                PolicySourceArn=role_arn, ActionNames=[action], ResourceArns=[resource]
-            )["EvaluationResults"][0]["EvalDecision"]
-
-        role_arn, exec_arn = f"{arn}:role{path}{run}", f"{arn}:role/{exec_role}"
-        deadline = time.monotonic() + 60
-        while decision(role_arn, "iam:GetRole", role_arn) != "allowed":
-            assert time.monotonic() < deadline, "the role never got AdministratorAccess"
-            time.sleep(5)
-        cases = (
-            ("ec2:DescribeInstances", "*"),
-            ("s3:ListAllMyBuckets", "*"),
-            ("lambda:ListFunctions", "*"),
-            ("dynamodb:PutItem", f"arn:aws:dynamodb:{REGION}:{account}:table/{PREFIX}-tokens"),
-            ("iam:CreateUser", f"{arn}:user/{run}"),
-            ("iam:CreateRole", f"{arn}:role{path}{run}x"),  # allowed only with the boundary
-            ("sts:AssumeRole", exec_arn),
-        )
-        expected = [decision(exec_arn, action, resource) for action, resource in cases]
-        assert "allowed" in expected, "the ceiling grants none of the compared actions"
-        for (action, resource), want in zip(cases, expected, strict=True):
-            assert decision(role_arn, action, resource) == want, action
+        # The role is capped by exactly the exec role's policy: its boundary is the one policy
+        # exec holds (Terraform tests cover what that policy contains).
+        role = iam.get_role(RoleName=run)["Role"]
+        assert role["PermissionsBoundary"]["PermissionsBoundaryArn"] == boundary
+        attached = iam.list_attached_role_policies(RoleName=exec_role)["AttachedPolicies"]
+        assert [p["PolicyArn"] for p in attached] == [boundary]
     finally:
         cleanup(iam, run, own_policy)
 

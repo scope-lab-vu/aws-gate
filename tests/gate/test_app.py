@@ -128,7 +128,12 @@ def test_assume_role_kwargs_cli_fixed_even_near_expiry():
     kwargs = session.assume_role_kwargs(_token(expires_at=1000 + 60), "/cli", 1000)
     assert kwargs["DurationSeconds"] == 900
     assert kwargs["RoleSessionName"] == kwargs["SourceIdentity"] == "gk_" + "a" * 20
-    assert kwargs["RoleArn"] == session.EXEC_ROLE_ARN and kwargs["Policy"] == "{}"
+    assert kwargs["RoleArn"] == session.EXEC_ROLE_PREFIX + "default" and kwargs["Policy"] == "{}"
+
+
+def test_assume_role_kwargs_role_follows_ceiling():
+    kwargs = session.assume_role_kwargs(_token(ceiling="teamx", expires_at=10**9), "/cli", 1000)
+    assert kwargs["RoleArn"] == "arn:aws:iam::123456789012:role/aws-gate-exec-teamx"
 
 
 @pytest.mark.parametrize(
@@ -358,7 +363,7 @@ def test_assume_role_parameters_sent(
     token_id = token.split(".")[0]
     assert params["Policy"] == POLICY
     assert params["RoleSessionName"] == params["SourceIdentity"] == token_id
-    assert params["RoleArn"] == session.EXEC_ROLE_ARN
+    assert params["RoleArn"] == session.EXEC_ROLE_PREFIX + "teamx"
     assert abs(params["DurationSeconds"] - duration) <= 2
 
 

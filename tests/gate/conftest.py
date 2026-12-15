@@ -16,7 +16,7 @@ os.environ.update(
     AWS_SECURITY_TOKEN="testing",
     AWS_SESSION_TOKEN="testing",
     GATE_TABLE="aws-gate-tokens",
-    GATE_EXEC_ROLE_ARN="arn:aws:iam::123456789012:role/aws-gate-exec",
+    GATE_EXEC_ROLE_PREFIX="arn:aws:iam::123456789012:role/aws-gate-exec-",
     GATE_RUNNER_FUNCTION="aws-gate-runner",
 )
 
@@ -61,6 +61,7 @@ def make_token():
                 "owner": "alice",
                 "secret_hash": secret_hash,
                 "policy": POLICY,
+                "ceiling": "teamx",
                 "modes": list(modes),
                 "session_seconds": session_seconds,
                 "expires_at": int(time.time()) + expires_in,

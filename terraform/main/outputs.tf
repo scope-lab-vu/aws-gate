@@ -3,9 +3,9 @@ output "function_url" {
   value       = module.gate.function_url
 }
 
-output "exec_role_arn" {
-  description = "ARN of the exec (ceiling) role every token session assumes."
-  value       = module.gate.exec_role_arn
+output "ceilings" {
+  description = "Per ceiling: its exec role, and for an IAM ceiling the path and permissions boundary to send token holders."
+  value       = module.gate.ceilings
 }
 
 output "tokens_table" {

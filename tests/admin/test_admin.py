@@ -7,7 +7,8 @@ from aws_gate import admin, tokens
 
 from .conftest import PREFIX
 
-ROLE = f"{PREFIX}-exec"
+ROLE = f"{PREFIX}-exec-default"
+EXEC_ROLES = (ROLE, f"{PREFIX}-exec-teamx")
 REVOCATIONS = f"{PREFIX}-revocations"
 
 
@@ -34,16 +35,12 @@ def put_token(table, token_id, status="active", revoked_at=None, modes=("proxy",
     table.put_item(Item=item)
 
 
-def denied_ids(iam):
-    doc = iam.get_role_policy(RoleName=ROLE, PolicyName=REVOCATIONS)["PolicyDocument"]
+def denied_ids(iam, role=ROLE):
+    doc = iam.get_role_policy(RoleName=role, PolicyName=REVOCATIONS)["PolicyDocument"]
     doc = json.loads(doc) if isinstance(doc, str) else doc
     (statement,) = doc["Statement"]
     assert (statement["Effect"], statement["Action"], statement["Resource"]) == ("Deny", "*", "*")
-    return statement["Condition"]["StringEquals"]["aws:userid"]
-
-
-def role_id(iam):
-    return iam.get_role(RoleName=ROLE)["Role"]["RoleId"]
+    return statement["Condition"]["StringEquals"]["aws:SourceIdentity"]
 
 
 # --- create-token ------------------------------------------------------------------------------
@@ -58,7 +55,7 @@ def test_create_token_writes_item_and_prints_token_once(run_cli, table, analyzer
     assert secret not in err
     item = table.get_item(Key={"token_id": token_id})["Item"]
     assert tokens.verify(secret, item["secret_hash"])
-    assert item["owner"] == "bob" and item["status"] == "active"
+    assert item["owner"] == "bob" and item["status"] == "active" and item["ceiling"] == "default"
     assert item["modes"] == ["proxy", "vend"] and item["session_seconds"] == 3600
     assert json.loads(item["policy"]) == json.loads(open(policy_file()).read())
     assert " " not in item["policy"]  # stored minified
@@ -70,6 +67,20 @@ def test_create_token_defaults_to_proxy(run_cli, table, analyzer, policy_file):
     out, _, _ = create(run_cli, policy_file)
     item = table.get_item(Key={"token_id": out.split(".")[0]})["Item"]
     assert item["modes"] == ["proxy"]
+
+
+def test_create_token_on_another_ceiling(run_cli, table, analyzer, policy_file):
+    analyzer()
+    out, _, code = create(run_cli, policy_file, "--ceiling", "teamx")
+    assert code == 0
+    assert table.get_item(Key={"token_id": out.split(".")[0]})["Item"]["ceiling"] == "teamx"
+
+
+@pytest.mark.parametrize("ceiling", ["nope", "Team/x"])
+def test_create_token_unknown_ceiling(run_cli, table, analyzer, policy_file, ceiling):
+    analyzer()
+    _, err, code = create(run_cli, policy_file, "--ceiling", ceiling)
+    assert code != 0 and "ceiling" in err and not table.scan()["Items"]
 
 
 def test_policy_size_limit(run_cli, table, analyzer, policy_file):
@@ -194,8 +205,11 @@ def test_list_and_show(run_cli, table, analyzer, policy_file):
     analyzer()
     token = create(run_cli, policy_file)[0].strip()
     token_id, secret = tokens.parse(token)
+    put_token(table, "gk_old")  # issued before ceilings: no ceiling attribute
     out, _, code = run_cli("list")
     assert code == 0 and token_id in out and "bob" in out and secret not in out
+    rows = {line.split()[0]: line.split()[2] for line in out.splitlines()}
+    assert rows[token_id] == rows["gk_old"] == "default"
     out, err, code = run_cli("show", token)  # a full token is tolerated, its secret not echoed
     shown = json.loads(out)
     assert code == 0 and shown["token_id"] == token_id and "secret_hash" not in shown
@@ -216,9 +230,9 @@ def test_revoke_rebuilds_policy(run_cli, table, iam):
     assert run_cli("revoke", "gk_a")[2] == 0
     item = table.get_item(Key={"token_id": "gk_a"})["Item"]
     assert item["status"] == "revoked" and item["revoked_at"] <= time.time()
-    assert denied_ids(iam) == [f"{role_id(iam)}:gk_a"]
+    assert denied_ids(iam) == ["gk_a"]
     assert run_cli("revoke", "gk_b")[2] == 0
-    assert denied_ids(iam) == [f"{role_id(iam)}:gk_a", f"{role_id(iam)}:gk_b"]
+    assert denied_ids(iam) == ["gk_a", "gk_b"]
 
 
 def test_revoke_again_only_rebuilds(run_cli, table, iam):
@@ -226,7 +240,7 @@ def test_revoke_again_only_rebuilds(run_cli, table, iam):
     _, err, code = run_cli("revoke", "gk_a")
     assert code == 0 and "already revoked" in err
     assert table.get_item(Key={"token_id": "gk_a"})["Item"]["revoked_at"] < time.time() - 30
-    assert denied_ids(iam) == [f"{role_id(iam)}:gk_a"]
+    assert denied_ids(iam) == ["gk_a"]
 
 
 def test_revoke_unknown(run_cli, table, iam):
@@ -240,14 +254,13 @@ def test_revoke_all(run_cli, table, iam):
     put_token(table, "gk_old", status="revoked", revoked_at=int(time.time()) - 10)
     _, err, code = run_cli("revoke-all")
     assert code == 0 and "revoked 2" in err
-    rid = role_id(iam)
-    assert denied_ids(iam) == [f"{rid}:gk_a", f"{rid}:gk_b", f"{rid}:gk_old"]
+    assert denied_ids(iam) == ["gk_a", "gk_b", "gk_old"]
     assert {i["status"] for i in table.scan()["Items"]} == {"revoked"}
 
 
 def test_revoke_all_skips_expired_tokens(run_cli, table, iam):
     put_token(table, "gk_live")
-    for i in range(250):  # enough to blow the budget if they were listed
+    for i in range(450):  # enough to blow the budget if they were listed
         put_token(table, f"{tokens.PREFIX}{i:020d}")
         table.update_item(
             Key={"token_id": f"{tokens.PREFIX}{i:020d}"},
@@ -256,7 +269,7 @@ def test_revoke_all_skips_expired_tokens(run_cli, table, iam):
         )
     _, err, code = run_cli("revoke-all")
     assert code == 0 and "revoked 1" in err
-    assert denied_ids(iam) == [f"{role_id(iam)}:gk_live"]
+    assert denied_ids(iam) == ["gk_live"]
 
 
 def test_rebuild_drops_tokens_whose_sessions_ended(table, iam):
@@ -273,7 +286,7 @@ def test_rebuild_drops_tokens_whose_sessions_ended(table, iam):
             ExpressionAttributeValues={":e": expires},
         )
     assert admin.rebuild_revocations(table, iam, PREFIX, now) == 1
-    assert denied_ids(iam) == [f"{role_id(iam)}:gk_a"]
+    assert denied_ids(iam) == ["gk_a"]
 
 
 def test_window_drops_old_entries(table, iam):
@@ -282,7 +295,7 @@ def test_window_drops_old_entries(table, iam):
     put_token(table, "gk_out", status="revoked", revoked_at=now - admin.REVOCATION_WINDOW - 1)
     put_token(table, "gk_active")
     assert admin.rebuild_revocations(table, iam, PREFIX, now) == 1
-    assert denied_ids(iam) == [f"{role_id(iam)}:gk_in"]
+    assert denied_ids(iam) == ["gk_in"]
 
 
 def test_empty_list_deletes_policy(table, iam):
@@ -294,8 +307,25 @@ def test_empty_list_deletes_policy(table, iam):
     admin.rebuild_revocations(table, iam, PREFIX, 10**9)  # deleting again is fine
 
 
+def test_rebuild_writes_every_exec_role_only(table, iam):
+    put_token(table, "gk_a", status="revoked", revoked_at=1000)
+    assert admin.rebuild_revocations(table, iam, PREFIX, 1000) == 1
+    for role in EXEC_ROLES:
+        assert denied_ids(iam, role) == ["gk_a"]
+    for role in ("unrelated", f"{PREFIX}-exec-pathed"):
+        assert iam.list_role_policies(RoleName=role)["PolicyNames"] == []
+    admin.rebuild_revocations(table, iam, PREFIX, 10**9)
+    for role in EXEC_ROLES:
+        assert iam.list_role_policies(RoleName=role)["PolicyNames"] == []
+
+
+def test_rebuild_without_exec_roles_fails(table, iam):
+    with pytest.raises(admin.AdminError, match="no exec roles"):
+        admin.rebuild_revocations(table, iam, "other", 1000)
+
+
 def test_over_budget(table, iam):
-    for i in range(250):  # ~48 chars per entry
+    for i in range(450):  # ~26 chars per entry
         put_token(table, f"{tokens.PREFIX}{i:020d}", status="revoked", revoked_at=1000)
     with pytest.raises(admin.AdminError, match="inline budget"):
         admin.rebuild_revocations(table, iam, PREFIX, 1000)

@@ -61,3 +61,4 @@ jobs:
       - run: terraform fmt -check -recursive terraform
       - run: terraform -chdir=terraform/bootstrap init -backend=false && terraform -chdir=terraform/bootstrap validate
       - run: terraform -chdir=terraform/main init -backend=false && terraform -chdir=terraform/main validate
+      - run: terraform -chdir=terraform/main test

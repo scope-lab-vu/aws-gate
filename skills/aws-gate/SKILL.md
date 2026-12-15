@@ -107,6 +107,21 @@ aws configure set region <the gate's region> --profile gate
 Vend works only for tokens issued with vend mode; `GateForbiddenMode` means this one
 wasn't.
 
+## Creating IAM roles
+
+Only on tokens whose ceiling allows it; the issuer gives the user a path (like
+`/aws-gate/teamx/`) and a boundary ARN. Every role, instance profile and managed policy goes
+under the path (`--path`, Terraform `path`, CloudFormation `Path`), and every role carries the
+boundary (`--permissions-boundary <arn>`, `permissions_boundary`, `PermissionsBoundary`).
+Roles may attach AWS managed policies or policies under the path, and take inline policies.
+CDK needs `CliCredentialsStackSynthesizer`, the `@aws-cdk/core:permissionsBoundary` context
+key and an aspect that sets `Path` on every IAM resource. Deploys run on vended credentials
+(at most an hour); never give a stack a service role. On EKS, map roles with access entries,
+not `aws-auth`. An explicit deny on an IAM call usually means a missing path or boundary, or
+a reserved `aws-gate-` name; without a path from the issuer, IAM isn't available at all. The roles can do no more than the token's
+ceiling and can't assume other roles. Details:
+https://github.com/scope-lab-vu/aws-gate/blob/main/docs/client.md#creating-iam-roles
+
 ## Debugging
 
 Work through what you can check yourself before sending the user to the token's issuer.

@@ -42,10 +42,17 @@ def table():
     )
 
 
-@pytest.fixture()
+@pytest.fixture(autouse=True)
 def iam():
+    """Exec roles for two ceilings, plus roles rebuild must leave alone."""
     client = boto3.client("iam")
-    client.create_role(RoleName=f"{PREFIX}-exec", AssumeRolePolicyDocument="{}")
+    for name, path in (
+        (f"{PREFIX}-exec-default", "/"),
+        (f"{PREFIX}-exec-teamx", "/"),
+        ("unrelated", "/"),
+        (f"{PREFIX}-exec-pathed", f"/{PREFIX}/teamx/"),
+    ):
+        client.create_role(RoleName=name, Path=path, AssumeRolePolicyDocument="{}")
     return client
 
 

@@ -16,7 +16,7 @@ MIN_VEND_SECONDS = 1800
 FAST = Config(connect_timeout=1, read_timeout=3, retries={"mode": "standard", "max_attempts": 2})
 TABLE = boto3.resource("dynamodb", config=FAST).Table(os.environ["GATE_TABLE"])
 STS = boto3.client("sts", config=FAST)
-EXEC_ROLE_ARN = os.environ["GATE_EXEC_ROLE_ARN"]
+EXEC_ROLE_PREFIX = os.environ["GATE_EXEC_ROLE_PREFIX"]  # + ceiling name
 
 STATUS = {
     "GateBadRequest": 400,
@@ -71,7 +71,8 @@ def assume_role_kwargs(token: dict, endpoint: str, now: int) -> dict:
                 f"token expires in under {MIN_VEND_SECONDS} s; ask its issuer for a new one",
             )
     return {
-        "RoleArn": EXEC_ROLE_ARN,
+        # Tokens issued before ceilings existed carry none; they were all on today's default.
+        "RoleArn": EXEC_ROLE_PREFIX + token.get("ceiling", "default"),
         "RoleSessionName": token["token_id"],
         "SourceIdentity": token["token_id"],
         "Policy": token["policy"],

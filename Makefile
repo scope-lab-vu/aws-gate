@@ -34,12 +34,16 @@ lint:
 	shellcheck -s sh install.sh
 
 # Two pytest sessions: importing awscli redirects `import botocore` for the whole process.
+# Terraform tests use their own data dir, so they never touch a deployment's backend.
 test:
 	uv run pytest
 	uv run pytest tests/runner
 	cd cmd/aws-gate && go test ./...
+	TF_DATA_DIR=.terraform/test terraform -chdir=terraform/main init -backend=false -input=false >/dev/null
+	TF_DATA_DIR=.terraform/test terraform -chdir=terraform/main test
 
-# Needs E2E_INSTANCE_ID, optionally E2E_OTHER_INSTANCE_ID (real instances; calls use --dry-run).
+# Needs E2E_INSTANCE_ID, optionally E2E_OTHER_INSTANCE_ID (real instances; calls use --dry-run)
+# and E2E_IAM_CEILING (see docs/deploy.md).
 e2e: client
 	E2E=1 AWS_GATE_PREFIX=$(PREFIX) AWS_GATE_REGION=$(REGION) \
 	AWS_GATE_URL=$$(terraform -chdir=terraform/main output -raw function_url) \

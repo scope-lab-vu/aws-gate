@@ -1,5 +1,6 @@
-"""Terraform must never own the exec role's CLI-managed inline deny policy (Decision 11).
+"""Static checks on terraform/.
 
+Terraform must never own the exec role's CLI-managed inline deny policy (Decision 11).
 Exclusive policy constructs would delete it on the next apply and silently un-revoke every
 token, so no non-comment line under terraform/ may use them or name that policy.
 """
@@ -42,3 +43,14 @@ def test_terraform_never_owns_the_revocation_policy(needle):
         if needle in line.lower()
     ]
     assert not hits, f"{needle!r} found in terraform/:\n" + "\n".join(hits)
+
+
+def test_terraform_never_denies_with_not_action():
+    """No NotAction anywhere: in a Deny it matches every action of every other service, so a
+    guardrail written that way would deny tokens everything. Exempt actions with conditions."""
+    hits = [
+        f"{path.relative_to(TERRAFORM)}:{number}: {line.strip()}"
+        for path, number, line in code_lines()
+        if "NotAction" in line
+    ]
+    assert not hits, "NotAction found in terraform/:\n" + "\n".join(hits)

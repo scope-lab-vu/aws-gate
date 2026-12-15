@@ -85,7 +85,7 @@ def test_alternating_tokens_never_mix(run, token_creds):
             "text",
             creds=token_creds[name],
         )
-        assert assert_ok(r).strip().endswith(f"assumed-role/aws-gate-exec/{name}")
+        assert assert_ok(r).strip().endswith(f"assumed-role/aws-gate-exec-default/{name}")
         assert all(other not in r["stdout"] + r["stderr"] for other in names if other != name)
 
 

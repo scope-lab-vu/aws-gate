@@ -139,7 +139,7 @@ def token_creds():
     """Two tokens' assumed-role creds, as the gate would pass them."""
     creds = {}
     for name in ("gk_tokenaaaaaaaaaaaaaaaaa", "gk_tokenbbbbbbbbbbbbbbbbb"):
-        args = ["sts", "assume-role", "--role-arn", "arn:aws:iam::123456789012:role/aws-gate-exec"]
+        args = ["sts", "assume-role", "--role-arn", "arn:aws:iam::123456789012:role/aws-gate-exec-default"]
         r = runner.handler({"args": [*args, "--role-session-name", name], "credentials": BASE})
         assert r["exit_code"] == 0, r["stderr"]
         c = json.loads(r["stdout"])["Credentials"]

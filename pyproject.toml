@@ -9,7 +9,7 @@ description = "Token-locked AWS access with IAM-enforced session policies"
 requires-python = ">=3.12"
 license = "MIT"
 dependencies = [
-    "boto3>=1.40",
+    "boto3>=1.45.1",
 ]
 
 [project.optional-dependencies]

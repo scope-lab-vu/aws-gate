@@ -9,7 +9,7 @@ description = "Token-locked AWS access with IAM-enforced session policies"
 requires-python = ">=3.12"
 license = "MIT"
 dependencies = [
-    "boto3>=1.40",
+    "boto3>=1.45.7",
 ]
 
 [project.optional-dependencies]
@@ -20,7 +20,7 @@ dev = [
     "aws-gate[lambda]",
     "moto[server,dynamodb,iam,ec2,sts,sns]>=5.2.7",
     "pytest>=8.0",
-    "ruff>=0.14",
+    "ruff>=0.17.8",
 ]
 
 [project.scripts]
